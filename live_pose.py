@@ -312,10 +312,10 @@ class PoseSmoother:
 def build_parser():
     parser = argparse.ArgumentParser(description="Live AprilTag pose preview")
     parser.add_argument("--camera", type=int, default=1)
-    parser.add_argument("--profile", default="camera_profiles/calib_000.json")
+    parser.add_argument("--profile", default="camera_profiles/cam_1920x1080.json")
     parser.add_argument("--config", default=None)
-    parser.add_argument("--width", type=int, default=640)
-    parser.add_argument("--height", type=int, default=480)
+    parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--save-dir", default="data/real")
     parser.add_argument("--raw-detect", action="store_true",
                         help="detect on raw distorted frames; default detects on undistorted frames")

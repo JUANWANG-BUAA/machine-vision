@@ -71,8 +71,8 @@ def main():
     parser.add_argument("--camera", type=int, default=1)
     parser.add_argument("--profile", default="camera_profiles/cam_1920x1080.json")
     parser.add_argument("--config", default=None)
-    parser.add_argument("--width", type=int, default=640)
-    parser.add_argument("--height", type=int, default=480)
+    parser.add_argument("--width", type=int, default=1920)
+    parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--regression", default="data/results/real_distance/linear_regression.json",
                         help="regression coefs JSON; 'none' to disable")
     parser.add_argument("--save-dir", default="data/real_measure")
