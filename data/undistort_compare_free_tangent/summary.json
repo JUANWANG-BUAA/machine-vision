@@ -1,0 +1,369 @@
+{
+  "summary": {
+    "total": 30,
+    "ok": 30,
+    "failed": 0,
+    "err_no_dist_px": {
+      "mean": 0.7063482503096262,
+      "median": 0.5915029942989349,
+      "max": 1.4988937377929688
+    },
+    "err_with_dist_px": {
+      "mean": 0.3020396128296852,
+      "median": 0.300582155585289,
+      "max": 0.47719329595565796
+    },
+    "err_undistorted_image_px": {
+      "mean": 0.29747606068849564,
+      "median": 0.3023249953985214,
+      "max": 0.45875048637390137
+    },
+    "mean_corner_shift_px": {
+      "mean": 1.3235480537017186,
+      "median": 1.0644649267196655,
+      "max": 2.897730827331543
+    },
+    "max_corner_shift_px": {
+      "mean": 6.166362110773722,
+      "median": 5.281033754348755,
+      "max": 13.25412654876709
+    },
+    "calibrated_error_reduction_px": {
+      "mean": 0.40430863747994106,
+      "median": 0.2677931934595108,
+      "max": 1.0757886469364166
+    }
+  },
+  "rows": [
+    {
+      "image": "calib_000.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.40865981578826904,
+      "err_with_dist_px": 0.2289239764213562,
+      "err_undistorted_image_px": 0.22795765101909637,
+      "mean_corner_shift_px": 0.7805389761924744,
+      "max_corner_shift_px": 3.341876745223999
+    },
+    {
+      "image": "calib_001.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.3639028072357178,
+      "err_with_dist_px": 0.22644521296024323,
+      "err_undistorted_image_px": 0.21894386410713196,
+      "mean_corner_shift_px": 0.7609261870384216,
+      "max_corner_shift_px": 3.8818001747131348
+    },
+    {
+      "image": "calib_002.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.347419798374176,
+      "err_with_dist_px": 0.15824097394943237,
+      "err_undistorted_image_px": 0.15051108598709106,
+      "mean_corner_shift_px": 0.7481562495231628,
+      "max_corner_shift_px": 3.5506086349487305
+    },
+    {
+      "image": "calib_003.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.5254952907562256,
+      "err_with_dist_px": 0.3222280740737915,
+      "err_undistorted_image_px": 0.31749728322029114,
+      "mean_corner_shift_px": 0.9780513644218445,
+      "max_corner_shift_px": 4.782984256744385
+    },
+    {
+      "image": "calib_004.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.7781361937522888,
+      "err_with_dist_px": 0.3776746690273285,
+      "err_undistorted_image_px": 0.3583698868751526,
+      "mean_corner_shift_px": 1.14558744430542,
+      "max_corner_shift_px": 5.731595993041992
+    },
+    {
+      "image": "calib_005.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.41456398367881775,
+      "err_with_dist_px": 0.22953727841377258,
+      "err_undistorted_image_px": 0.23653139173984528,
+      "mean_corner_shift_px": 0.8003004789352417,
+      "max_corner_shift_px": 3.2465691566467285
+    },
+    {
+      "image": "calib_006.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.4686853289604187,
+      "err_with_dist_px": 0.22872428596019745,
+      "err_undistorted_image_px": 0.21955391764640808,
+      "mean_corner_shift_px": 0.7027347683906555,
+      "max_corner_shift_px": 3.6537797451019287
+    },
+    {
+      "image": "calib_007.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 1.0491689443588257,
+      "err_with_dist_px": 0.36970362067222595,
+      "err_undistorted_image_px": 0.36196601390838623,
+      "mean_corner_shift_px": 1.65580415725708,
+      "max_corner_shift_px": 7.905021667480469
+    },
+    {
+      "image": "calib_008.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.8305037021636963,
+      "err_with_dist_px": 0.2662493884563446,
+      "err_undistorted_image_px": 0.2634870111942291,
+      "mean_corner_shift_px": 1.761738657951355,
+      "max_corner_shift_px": 8.657219886779785
+    },
+    {
+      "image": "calib_009.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.6419023871421814,
+      "err_with_dist_px": 0.32342657446861267,
+      "err_undistorted_image_px": 0.3035077452659607,
+      "mean_corner_shift_px": 0.988243818283081,
+      "max_corner_shift_px": 5.44900369644165
+    },
+    {
+      "image": "calib_010.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.4550807774066925,
+      "err_with_dist_px": 0.23075249791145325,
+      "err_undistorted_image_px": 0.216727152466774,
+      "mean_corner_shift_px": 0.9248142838478088,
+      "max_corner_shift_px": 4.132115364074707
+    },
+    {
+      "image": "calib_011.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.35579338669776917,
+      "err_with_dist_px": 0.14379696547985077,
+      "err_undistorted_image_px": 0.14121507108211517,
+      "mean_corner_shift_px": 0.9384303092956543,
+      "max_corner_shift_px": 4.422387599945068
+    },
+    {
+      "image": "calib_012.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.29833024740219116,
+      "err_with_dist_px": 0.21524678170681,
+      "err_undistorted_image_px": 0.20761476457118988,
+      "mean_corner_shift_px": 0.4996308982372284,
+      "max_corner_shift_px": 1.9602162837982178
+    },
+    {
+      "image": "calib_013.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.37540218234062195,
+      "err_with_dist_px": 0.35215264558792114,
+      "err_undistorted_image_px": 0.3536687195301056,
+      "mean_corner_shift_px": 0.4587993621826172,
+      "max_corner_shift_px": 1.6155941486358643
+    },
+    {
+      "image": "calib_014.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.3516945540904999,
+      "err_with_dist_px": 0.22959069907665253,
+      "err_undistorted_image_px": 0.23104256391525269,
+      "mean_corner_shift_px": 0.6591317653656006,
+      "max_corner_shift_px": 2.659302234649658
+    },
+    {
+      "image": "calib_015.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.4995858371257782,
+      "err_with_dist_px": 0.3661796450614929,
+      "err_undistorted_image_px": 0.34656432271003723,
+      "mean_corner_shift_px": 0.5328486561775208,
+      "max_corner_shift_px": 2.379129648208618
+    },
+    {
+      "image": "calib_016.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.556476354598999,
+      "err_with_dist_px": 0.2803689241409302,
+      "err_undistorted_image_px": 0.28293997049331665,
+      "mean_corner_shift_px": 1.1979196071624756,
+      "max_corner_shift_px": 5.113063812255859
+    },
+    {
+      "image": "calib_017.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 1.4133992195129395,
+      "err_with_dist_px": 0.4203246831893921,
+      "err_undistorted_image_px": 0.4117029309272766,
+      "mean_corner_shift_px": 2.897730827331543,
+      "max_corner_shift_px": 13.25412654876709
+    },
+    {
+      "image": "calib_018.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.7069492340087891,
+      "err_with_dist_px": 0.3075448274612427,
+      "err_undistorted_image_px": 0.3146316707134247,
+      "mean_corner_shift_px": 2.62662410736084,
+      "max_corner_shift_px": 10.274788856506348
+    },
+    {
+      "image": "calib_019.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.413333535194397,
+      "err_with_dist_px": 0.26780131459236145,
+      "err_undistorted_image_px": 0.27320030331611633,
+      "mean_corner_shift_px": 0.5310845971107483,
+      "max_corner_shift_px": 2.3369014263153076
+    },
+    {
+      "image": "calib_020.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.3508337140083313,
+      "err_with_dist_px": 0.26090484857559204,
+      "err_undistorted_image_px": 0.25740596652030945,
+      "mean_corner_shift_px": 0.39542293548583984,
+      "max_corner_shift_px": 1.9034695625305176
+    },
+    {
+      "image": "calib_021.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.9360047578811646,
+      "err_with_dist_px": 0.32932591438293457,
+      "err_undistorted_image_px": 0.32976338267326355,
+      "mean_corner_shift_px": 2.2678680419921875,
+      "max_corner_shift_px": 9.911019325256348
+    },
+    {
+      "image": "calib_022.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 1.0923008918762207,
+      "err_with_dist_px": 0.2854895293712616,
+      "err_undistorted_image_px": 0.2955072820186615,
+      "mean_corner_shift_px": 2.168994426727295,
+      "max_corner_shift_px": 11.277847290039062
+    },
+    {
+      "image": "calib_023.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.9446877241134644,
+      "err_with_dist_px": 0.39441847801208496,
+      "err_undistorted_image_px": 0.3975813090801239,
+      "mean_corner_shift_px": 1.5534852743148804,
+      "max_corner_shift_px": 7.6719865798950195
+    },
+    {
+      "image": "calib_024.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 1.369408130645752,
+      "err_with_dist_px": 0.2936194837093353,
+      "err_undistorted_image_px": 0.30114224553108215,
+      "mean_corner_shift_px": 2.083609104156494,
+      "max_corner_shift_px": 10.554177284240723
+    },
+    {
+      "image": "calib_025.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 1.1589176654815674,
+      "err_with_dist_px": 0.3631889820098877,
+      "err_undistorted_image_px": 0.3597281277179718,
+      "mean_corner_shift_px": 2.285098075866699,
+      "max_corner_shift_px": 9.658449172973633
+    },
+    {
+      "image": "calib_026.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.9046023488044739,
+      "err_with_dist_px": 0.36302077770233154,
+      "err_undistorted_image_px": 0.35146409273147583,
+      "mean_corner_shift_px": 1.9128090143203735,
+      "max_corner_shift_px": 8.861237525939941
+    },
+    {
+      "image": "calib_027.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 0.6265296339988708,
+      "err_with_dist_px": 0.3670506775379181,
+      "err_undistorted_image_px": 0.35534578561782837,
+      "mean_corner_shift_px": 1.14068603515625,
+      "max_corner_shift_px": 5.589267253875732
+    },
+    {
+      "image": "calib_028.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 1.0537853240966797,
+      "err_with_dist_px": 0.3820633590221405,
+      "err_undistorted_image_px": 0.3799598217010498,
+      "mean_corner_shift_px": 2.0478196144104004,
+      "max_corner_shift_px": 8.733600616455078
+    },
+    {
+      "image": "calib_029.jpg",
+      "status": "ok",
+      "width": 640,
+      "height": 480,
+      "err_no_dist_px": 1.4988937377929688,
+      "err_with_dist_px": 0.47719329595565796,
+      "err_undistorted_image_px": 0.45875048637390137,
+      "mean_corner_shift_px": 2.261552572250366,
+      "max_corner_shift_px": 12.481722831726074
+    }
+  ]
+}

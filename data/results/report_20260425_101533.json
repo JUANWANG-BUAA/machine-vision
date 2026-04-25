@@ -1,0 +1,64 @@
+{
+  "summary": {
+    "total_samples": 107,
+    "detected": 104,
+    "detection_rate_pct": 97.2,
+    "failed_samples": [
+      "rand_0003",
+      "rand_0058",
+      "rand_0136"
+    ]
+  },
+  "algorithms": {
+    "pixel_ratio": {
+      "gt_type": "depth",
+      "mean_err_pct": 3.156,
+      "max_err_pct": 9.037,
+      "rmse_pct": 3.504,
+      "worst_sample": "rand_0183",
+      "worst_err_pct": 9.037
+    },
+    "pixel_ratio_corrected": {
+      "gt_type": "depth",
+      "mean_err_pct": 3.17,
+      "max_err_pct": 9.672,
+      "rmse_pct": 3.542,
+      "worst_sample": "rand_0183",
+      "worst_err_pct": 9.672
+    },
+    "pnp": {
+      "gt_type": "eucl",
+      "mean_err_pct": 2.445,
+      "max_err_pct": 5.354,
+      "rmse_pct": 2.805,
+      "worst_sample": "face_z0.70",
+      "worst_err_pct": 5.354
+    }
+  },
+  "scale_bands": {
+    "Band2 (100-300px)": {
+      "n": 94,
+      "pixel_ratio": 3.092,
+      "pixel_ratio_corrected": 3.099,
+      "pnp": 2.43
+    },
+    "Band1 (300-1000px)": {
+      "n": 10,
+      "pixel_ratio": 3.758,
+      "pixel_ratio_corrected": 3.835,
+      "pnp": 2.589
+    }
+  },
+  "pose_6dof": {
+    "pnp": {
+      "mean_angle_error_deg": 4.393,
+      "max_angle_error_deg": 17.947,
+      "rmse_angle_error_deg": 5.682,
+      "euler_errors": {
+        "yaw_mean": 3.403,
+        "pitch_mean": 1.971,
+        "roll_mean": 0.525
+      }
+    }
+  }
+}
