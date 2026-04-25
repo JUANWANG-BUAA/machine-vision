@@ -188,7 +188,17 @@ def process_image(image_path, config=None, verbose=False):
     if img is None:
         return None
 
-    K = config.camera.K
+    # 加载 camera profile（如有），替换内参 K 和畸变系数
+    dist_coeffs = None
+    if config.camera_profile:
+        from camera_profile import CameraProfile
+        profile = CameraProfile.load(config.camera_profile)
+        h, w = img.shape[:2]
+        K = profile.get_scaled_K(w, h)
+        dist_coeffs = profile.dist_coeffs
+    else:
+        K = config.camera.K
+
     tag_size = config.tag.size
     detector = create_detector(config)
 
@@ -221,7 +231,7 @@ def process_image(image_path, config=None, verbose=False):
         if method_name not in METHODS:
             continue
         method_info = METHODS[method_name]
-        mr = method_info["fn"](corners, K, tag_size)
+        mr = method_info["fn"](corners, K, tag_size, dist_coeffs=dist_coeffs)
         result[f"distance_{method_name}"] = mr["distance_m"]
         if mr.get("rvec") is not None:
             result[f"rvec_{method_name}"] = mr["rvec"]
@@ -265,16 +275,29 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
 
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
 
-    with open(os.path.join(dataset_dir, "sample_list.json"), "r") as f:
-        samples = json.load(f)
+    # 真实相机模式：扫描图片文件；仿真模式：从 sample_list.json 读取
+    is_real = bool(config.camera_profile)
+    if is_real:
+        import glob
+        extensions = ("*.png", "*.jpg", "*.jpeg", "*.bmp", "*.tiff")
+        samples_set = set()
+        for ext in extensions:
+            for path in glob.glob(os.path.join(dataset_dir, ext)):
+                samples_set.add(os.path.splitext(os.path.basename(path))[0])
+        samples = sorted(samples_set)
+        mode_label = "REAL CAMERA"
+    else:
+        with open(os.path.join(dataset_dir, "sample_list.json"), "r") as f:
+            samples = json.load(f)
+        mode_label = "SYNTHETIC"
 
     sep = "=" * 64
-    K = config.camera.K
+    K = config.camera.K  # 仅在 title 输出使用，process_image 内部会按模式重新获取
     tag_size = config.tag.size
     method_names = config.algorithms.get_enabled()
 
     print(f"\n{sep}")
-    print("  DETECT & MEASURE")
+    print(f"  DETECT & MEASURE  [{mode_label}]")
     print(f"  Dataset : {dataset_dir}  ({len(samples)} images)")
     print(f"  K       : fx={K[0,0]:.0f} fy={K[1,1]:.0f} "
           f"cx={K[0,2]:.0f} cy={K[1,2]:.0f}")
@@ -286,7 +309,13 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
 
     results = {}
     for idx, name in enumerate(samples):
+        # 尝试常见扩展名
         img_path = os.path.join(dataset_dir, name + ".png")
+        if not os.path.exists(img_path):
+            for ext in (".jpg", ".jpeg", ".bmp", ".tiff"):
+                img_path = os.path.join(dataset_dir, name + ext)
+                if os.path.exists(img_path):
+                    break
         if verbose:
             print(f"\n  [{idx+1}/{len(samples)}] {name}")
         res = process_image(img_path, config=config, verbose=verbose)

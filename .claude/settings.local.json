@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(E:\\\\Anaconda\\\\envs\\\\cv\\\\python.exe *)",
+      "Bash(/e/Anaconda/envs/cv/python.exe *)",
+      "Bash(conda run *)",
+      "Bash(python eval.py)"
+    ]
+  }
+}

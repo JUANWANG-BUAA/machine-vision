@@ -1,0 +1,53 @@
+{
+  "pose_world": {
+    "position_m": {
+      "x": 0.0,
+      "y": 0.0,
+      "z": 0.6
+    },
+    "orientation_deg": {
+      "yaw": 0.0,
+      "pitch": -10.0,
+      "roll": 0.0
+    },
+    "distance_euclidean_m": 0.6,
+    "distance_depth_m": 0.5908846518073247
+  },
+  "rotation_cam": {
+    "rvec": [
+      -2.967059728390361,
+      0.0,
+      0.0
+    ]
+  },
+  "projection": {
+    "corners_2d": [
+      [
+        822.5907045664782,
+        118.34777556278759
+      ],
+      [
+        1097.409295433522,
+        118.34777556278759
+      ],
+      [
+        1093.4296115397735,
+        393.36480923751924
+      ],
+      [
+        826.5703884602266,
+        393.36480923751924
+      ]
+    ],
+    "avg_edge_px": 272.94236675489424
+  },
+  "validity": {
+    "depth": true,
+    "in_frame": true,
+    "min_edge_px": 266.85922307954695,
+    "avg_edge_px": 272.94236675489424,
+    "scale_ok": true,
+    "front_facing": true
+  },
+  "valid": true
+}

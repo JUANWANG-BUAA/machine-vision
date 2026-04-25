@@ -257,6 +257,12 @@ class Config:
     def pipeline(self):
         return PipelineConfig(**self._raw.get("pipeline", {}))
 
+    @property
+    def camera_profile(self):
+        """真实相机标定文件路径，None 表示使用配置内嵌的内参（仿真模式）"""
+        val = self._raw.get("camera_profile")
+        return val if val else None
+
     def save(self, config_path=None):
         """保存配置到文件"""
         path = config_path or self.config_path

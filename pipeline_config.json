@@ -1,6 +1,8 @@
 {
     "_comment": "AprilTag单目视觉仿真与测距系统 - 统一配置文件",
 
+    "camera_profile": null,
+
     "camera": {
         "fx": 1600.0,
         "fy": 1600.0,

@@ -58,7 +58,7 @@ PNP_FLAGS = {
 
 # ── 内置算法 ───────────────────────────────────────────
 
-def measure_pixel_ratio(corners, K, tag_size):
+def measure_pixel_ratio(corners, K, tag_size, dist_coeffs=None):
     """Level 1: 像素比率法  Z = f * S / w_avg
 
     适用于正面标签，倾斜时误差增大。
@@ -76,7 +76,7 @@ def measure_pixel_ratio(corners, K, tag_size):
             "edge_lens": edge_lens, "avg_edge_px": w_avg}
 
 
-def measure_pixel_ratio_corrected(corners, K, tag_size):
+def measure_pixel_ratio_corrected(corners, K, tag_size, dist_coeffs=None):
     """Level 1b: 边比补偿法  Z = f * S / sqrt(h_edges * v_edges)
 
     标签倾斜时透视缩短效应导致四边形不等边。
@@ -98,7 +98,7 @@ def measure_pixel_ratio_corrected(corners, K, tag_size):
     return {"distance_m": Z, "rvec": None, "tvec": None}
 
 
-def measure_pnp(corners, K, tag_size, flags="ITERATIVE"):
+def measure_pnp(corners, K, tag_size, dist_coeffs=None, flags="ITERATIVE"):
     """Level 3: PnP 位姿解算  cv2.solvePnP → ||tvec||
 
     完整 6DOF 位姿恢复。
@@ -108,6 +108,7 @@ def measure_pnp(corners, K, tag_size, flags="ITERATIVE"):
         corners: 检测到的角点
         K: 相机内参矩阵
         tag_size: 标签尺寸
+        dist_coeffs: 畸变系数列表或 None（仿真模式传 None，真实相机传标定值）
         flags: PnP求解方法 ("ITERATIVE", "P3P", "AP3P", "IPPE", "IPPE_SQUARE", "SQPNP")
     """
     obj_points = np.array([
@@ -120,7 +121,8 @@ def measure_pnp(corners, K, tag_size, flags="ITERATIVE"):
 
     pnp_flag = PNP_FLAGS.get(flags, cv2.SOLVEPNP_ITERATIVE)
     success, rvec, tvec = cv2.solvePnP(
-        obj_points, img_points, K, None,
+        obj_points, img_points, K,
+        np.array(dist_coeffs, dtype=np.float64) if dist_coeffs else None,
         flags=pnp_flag)
 
     if not success:
@@ -134,11 +136,11 @@ def measure_pnp(corners, K, tag_size, flags="ITERATIVE"):
 
 # ── 带配置的算法包装器 ──────────────────────────────────
 
-def _configured_pnp(corners, K, tag_size):
+def _configured_pnp(corners, K, tag_size, dist_coeffs=None):
     """PnP算法，从配置读取求解方法标志"""
     cfg = get_config()
     flags = cfg.algorithms.algorithms.get("pnp", {}).get("flags", "ITERATIVE")
-    return measure_pnp(corners, K, tag_size, flags=flags)
+    return measure_pnp(corners, K, tag_size, dist_coeffs=dist_coeffs, flags=flags)
 
 
 # ── 注册内置算法 ───────────────────────────────────────
@@ -161,10 +163,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AprilTag 算法单图测试")
     parser.add_argument("--image", required=True, help="输入图像路径")
     parser.add_argument("--config", default=None, help="配置文件路径")
+    parser.add_argument("--camera-profile", default=None,
+                        help="真实相机标定文件，取代配置内嵌的内参")
     args = parser.parse_args()
 
     cfg = get_config(args.config)
-    K = cfg.camera.K
+
+    # 加载 camera profile（如有）
+    dist_coeffs = None
+    if args.camera_profile:
+        from camera_profile import CameraProfile
+        profile = CameraProfile.load(args.camera_profile)
+        K = profile.get_scaled_K(cfg.camera.image_width, cfg.camera.image_height)
+        dist_coeffs = profile.dist_coeffs
+        print(f"\n  Camera profile: {profile.name} ({profile.image_width}x{profile.image_height})")
+    else:
+        profile = None
+        K = cfg.camera.K
 
     # 加载图像
     img = cv2.imread(args.image)
@@ -181,14 +196,15 @@ if __name__ == "__main__":
     print(f"\n{'='*60}")
     print(f"  measure.py — 单图测试")
     print(f"  Image: {args.image}")
-    print(f"  K    : fx={K[0,0]:.0f} fy={K[1,1]:.0f} cx={K[0,2]:.0f} cy={K[1,2]:.0f}")
+    profile_tag = f"  Profile: {profile.name}" if profile else ""
+    print(f"  K    : fx={K[0,0]:.0f} fy={K[1,1]:.0f} cx={K[0,2]:.0f} cy={K[1,2]:.0f} {profile_tag}")
     print(f"  Tag  : {cfg.tag.family_name}, size={cfg.tag.size:.3f}m")
     print(f"{'='*60}")
 
-    # 加载 GT
+    # 加载 GT（仅仿真模式有）
     gt_path = os.path.splitext(args.image)[0] + ".json"
     gt_eucl = gt_depth = None
-    if os.path.exists(gt_path):
+    if profile is None and os.path.exists(gt_path):
         with open(gt_path) as f:
             gt_raw = json.load(f)
         gt_eucl = gt_raw["pose_world"]["distance_euclidean_m"]
@@ -217,7 +233,7 @@ if __name__ == "__main__":
         if name not in METHODS:
             continue
         info = METHODS[name]
-        mr = info["fn"](corners, K, cfg.tag.size)
+        mr = info["fn"](corners, K, cfg.tag.size, dist_coeffs=dist_coeffs)
         dist = mr["distance_m"]
 
         gt_type = info.get("gt", "eucl")

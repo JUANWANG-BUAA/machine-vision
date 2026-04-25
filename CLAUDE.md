@@ -21,7 +21,9 @@ python dataset_gen.py --seed 123               # override random seed
 
 # Quick-test a single image (all algorithms, during development)
 python measure.py --image data/images/test_000.png
+python measure.py --image path/to/real_photo.jpg --camera-profile camera_profiles/my_cam.json
 
+# Camera calibration (checkerboard) → camera_profiles/
 # Run detection and distance measurement → data/results/results.json
 python detect_and_measure.py
 python detect_and_measure.py --config my_config.json
@@ -59,6 +61,7 @@ Every script supports `--config <path>` to use a custom config file. Some script
 | `degradation` | per-stage enable toggle + parameter ranges |
 | `simulator` | validity thresholds, background color |
 | `dataset` | output_dir, sweep definitions |
+| `camera_profile` | path to camera calibration JSON, or `null` to use embedded `camera` params (仿真模式) |
 | `pipeline` | input_dir, output_dir, debug_dir |
 
 ### Adding a New Algorithm
