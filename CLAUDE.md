@@ -149,7 +149,28 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 
 ## Architecture
 
-**Pipeline**: `simulator.py` → `dataset_gen.py` → `detect_and_measure.py` → `eval.py` → `visualize.py`
+**Pipeline (synthetic mode)**: `simulator.py` → `dataset_gen.py` → `detect_and_measure.py` → `eval.py` → `visualize.py`
+
+**Dual-mode operation**: Every script that processes images has two modes — (a) **synthetic** mode uses embedded camera params and loads GT from sidecar `.json` files; (b) **real camera** mode loads a `CameraProfile` (calibrated K + dist_coeffs) and treats image filenames as the key, with no GT files.
+
+**Shared `vision/` package**: Extracted helpers used by all measurement scripts to avoid duplication:
+
+| Module | Provides |
+|--------|----------|
+| `vision/detector.py` | `create_detector()`, `preprocess_image()`, `detect_tag()` |
+| `vision/geometry.py` | `tag_object_points()`, `dist_coeffs_array()`, quaternion ops (`normalize`, `align`, `lerp`, `angle_deg`) |
+| `vision/pnp.py` | `solve_tag_pnp()`, `solve_pose_stable()` (IPPE_SQUARE + temporal hold), `compute_reprojection_error()`, `rvec_to_quat()` / `quat_to_euler_deg()` |
+| `vision/camera.py` | `open_camera()`, `UndistortCache` (cached distortion-remap maps per resolution) |
+| `vision/drawing.py` | `draw_text()`, `draw_axes()` — OpenCV overlay helpers |
+
+`live_pose.py` historically duplicates some of these (quaternion, solve_pose_stable) — the `vision/` package is the canonical source for new code.
+
+### Anti-Jump Filtering (real-time pose tools)
+
+`live_pose.py` / `live_measure.py` use a multi-stage smoothing pipeline:
+1. **PoseSmoother**: exponential moving average of quaternion (SLERP) + tvec (linear)
+2. **Temporal hold** in `solve_pose_stable()`: IPPE_SQUARE returns up to 4 candidate poses; reject candidates whose rotation/translation jumps exceed thresholds, holding previous pose instead
+3. Configurable via CLI: `--smooth-alpha`, `--max-rot-jump`, `--max-trans-jump`
 
 | File | Role |
 |------|------|
@@ -219,8 +240,10 @@ data/
     *.png / *.json  # Per-sample image + ground truth
     sample_list.json  # Flat JSON array of sample name strings
   images/           # Test images from simulator.py
-  results/          # detect_and_measure.py output
-    results.json
+  results/          # detect_and_measure.py + eval.py output
+    results.json        # detection + measurement results
+    report_*.json       # eval.py auto-generated evaluation reports
+    real_distance/      # eval_6dof.py outputs (CSV, regression plots)
   debug/            # visualize.py output (annotated PNGs + intermediates.json)
   calib/            # Checkerboard calibration images (from capture_calib.py)
   undistort_compare/ # compare_undistort.py side-by-side visuals + metrics
