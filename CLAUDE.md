@@ -37,6 +37,9 @@ python eval.py --results data/results/results.json --dataset data/dataset
 python visualize.py
 python visualize.py --max-images 10
 python visualize.py --dataset data/dataset --output data/debug
+
+# Camera calibration (checkerboard) → camera_profiles/
+python calibrate_camera.py --images data/calib/*.jpg --pattern 9x6 --square 0.025 --output camera_profiles/my_cam.json
 ```
 
 Dependencies: `opencv-python>=4.8.0`, `numpy>=1.24.0` (see `requirements.txt`). Run with conda env `cv`: `conda run -n cv python <script>`.
@@ -118,6 +121,8 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 | `measure.py` | **Algorithm registry.** Interface: `fn(corners, K, tag_size) -> {"distance_m", "rvec", "tvec"}`. Extra keys in return dict flow through to `results.json`. Built-in: `pixel_ratio` (gt=depth), `pnp` (gt=eucl). |
 | `eval.py` | Auto-discovers `distance_*` keys, evaluates against GT from registry. Supports `--config`, `--results`, `--dataset`, `--output`. Default report: `data/results/report_TIMESTAMP.json`. |
 | `visualize.py` | Debug visualization: corners, edge lengths, PnP axes, GT overlay. Supports `--config`, `--dataset`, `--output`, `--max-images`. |
+| `camera_profile.py` | CameraProfile dataclass — K, dist_coeffs, resolution scaling, JSON save/load. No cv2 dependency. |
+| `calibrate_camera.py` | Checkerboard camera calibration. `python calibrate_camera.py --images *.jpg --pattern 9x6 --square 0.025` → camera profile JSON. |
 | `_writer.py` | Utility: reads stdin and writes to a file (`python -c "..." | python _writer.py output.txt`). |
 
 ### Coordinate Systems (consistent across all files)
