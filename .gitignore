@@ -7,13 +7,7 @@ dist/
 build/
 
 # 生成数据（可被 pipeline 重新生成）
-data/dataset/
-data/images/
-data/results/
-data/debug/
-data/print/
-data/review/
-data/verify/
+data/
 
 # 相机标定文件（个人设备参数，不通用）
 camera_profiles/
