@@ -169,23 +169,24 @@ if __name__ == "__main__":
 
     cfg = get_config(args.config)
 
+    # 加载图像（先读图，再缩放 profile K）
+    img = cv2.imread(args.image)
+    if img is None:
+        print(f"[ERROR] 无法读取图像: {args.image}")
+        sys.exit(1)
+
     # 加载 camera profile（如有）
     dist_coeffs = None
     if args.camera_profile:
         from camera_profile import CameraProfile
         profile = CameraProfile.load(args.camera_profile)
-        K = profile.get_scaled_K(cfg.camera.image_width, cfg.camera.image_height)
+        h, w = img.shape[:2]
+        K = profile.get_scaled_K(w, h)
         dist_coeffs = profile.dist_coeffs
         print(f"\n  Camera profile: {profile.name} ({profile.image_width}x{profile.image_height})")
     else:
         profile = None
         K = cfg.camera.K
-
-    # 加载图像
-    img = cv2.imread(args.image)
-    if img is None:
-        print(f"[ERROR] 无法读取图像: {args.image}")
-        sys.exit(1)
 
     # 检测
     dictionary = cv2.aruco.getPredefinedDictionary(cfg.tag.family)

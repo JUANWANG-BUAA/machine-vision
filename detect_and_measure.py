@@ -85,7 +85,7 @@ def detect_tag(image, detector=None, config=None):
     return corners, ids
 
 
-def compute_reprojection_error(corners, rvec, tvec, K, tag_size):
+def compute_reprojection_error(corners, rvec, tvec, K, tag_size, dist_coeffs=None):
     """计算PnP重投影误差
 
     Args:
@@ -94,6 +94,7 @@ def compute_reprojection_error(corners, rvec, tvec, K, tag_size):
         tvec: 平移向量
         K: 相机内参
         tag_size: 标签尺寸
+        dist_coeffs: 畸变系数列表或 None
     Returns:
         mean_error: 平均重投影误差（像素）
         projected_corners: 投影后的角点
@@ -105,8 +106,9 @@ def compute_reprojection_error(corners, rvec, tvec, K, tag_size):
         [-tag_size/2, -tag_size/2, 0]
     ], dtype=np.float64)
 
+    dc = np.array(dist_coeffs, dtype=np.float64) if dist_coeffs else None
     projected, _ = cv2.projectPoints(
-        obj_points, rvec, tvec, K, None)
+        obj_points, rvec, tvec, K, dc)
     projected = projected.reshape(-1, 2)
 
     detected = corners[0].reshape(4, 2)
@@ -116,13 +118,14 @@ def compute_reprojection_error(corners, rvec, tvec, K, tag_size):
     return mean_error, projected
 
 
-def refine_with_reprojection(corners, K, tag_size, config=None):
+def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None):
     """用重投影迭代优化角点
 
     Args:
         corners: 原始检测角点
         K: 相机内参
         tag_size: 标签尺寸
+        dist_coeffs: 畸变系数列表或 None
         config: 配置对象
     Returns:
         refined_corners: 优化后的角点
@@ -134,6 +137,7 @@ def refine_with_reprojection(corners, K, tag_size, config=None):
 
     max_iterations = config.detection.max_refine_iterations
     threshold = config.detection.refine_threshold
+    dc = np.array(dist_coeffs, dtype=np.float64) if dist_coeffs else None
 
     obj_points = np.array([
         [-tag_size/2,  tag_size/2, 0],
@@ -146,14 +150,14 @@ def refine_with_reprojection(corners, K, tag_size, config=None):
 
     for i in range(max_iterations):
         success, rvec, tvec = cv2.solvePnP(
-            obj_points, current_corners, K, None,
+            obj_points, current_corners, K, dc,
             flags=cv2.SOLVEPNP_ITERATIVE)
 
         if not success:
             return corners, None, None, float('inf')
 
         projected, _ = cv2.projectPoints(
-            obj_points, rvec, tvec, K, None)
+            obj_points, rvec, tvec, K, dc)
         projected = projected.reshape(-1, 2)
 
         error = np.linalg.norm(current_corners - projected, axis=1)
@@ -215,7 +219,8 @@ def process_image(image_path, config=None, verbose=False):
     # 可选：用重投影优化角点
     if config.detection.refine_corners:
         refined_corners, rvec_refined, tvec_refined, repr_error = \
-            refine_with_reprojection(corners, K, tag_size, config)
+            refine_with_reprojection(corners, K, tag_size,
+                                     dist_coeffs=dist_coeffs, config=config)
         result["reprojection_error"] = repr_error
         if rvec_refined is not None:
             result["rvec_refined"] = rvec_refined.flatten().tolist()
@@ -347,6 +352,8 @@ if __name__ == "__main__":
                        help="图像预处理方法 (覆盖配置文件)")
     parser.add_argument("--refine", action="store_true", default=None,
                        help="用重投影优化角点 (覆盖配置文件)")
+    parser.add_argument("--demo", action="store_true",
+                       help="处理 dataset 前先跑 data/images/test_000.png 单图 demo")
     args = parser.parse_args()
 
     # 加载配置
@@ -358,17 +365,23 @@ if __name__ == "__main__":
     if args.refine is not None:
         config._raw["detection"]["refine_corners"] = args.refine
 
-    # single image demo
-    test_img = "data/images/test_000.png"
-    print(f"\n{'='*64}")
-    print(f"  Single image: {test_img}")
-    print(f"  Config: {args.config or 'default'}")
-    print(f"{'='*64}")
-    process_image(test_img, config=config, verbose=True)
+    # single image demo（仅 --demo 时运行）
+    if args.demo:
+        test_img = "data/images/test_000.png"
+        print(f"\n{'='*64}")
+        print(f"  Single image: {test_img}")
+        print(f"  Config: {args.config or 'default'}")
+        print(f"{'='*64}")
+        process_image(test_img, config=config, verbose=True)
 
     # full dataset
     dataset_dir = args.dataset or config.pipeline.input_dir
     output = args.output or os.path.join(config.pipeline.output_dir, "results.json")
-    if os.path.exists(os.path.join(dataset_dir, "sample_list.json")):
-        process_dataset(dataset_dir, out_path=output,
-                       config=config, verbose=True)
+    if os.path.isdir(dataset_dir):
+        has_sample_list = os.path.exists(os.path.join(dataset_dir, "sample_list.json"))
+        has_profile = bool(config.camera_profile)
+        if has_sample_list or has_profile:
+            process_dataset(dataset_dir, out_path=output,
+                           config=config, verbose=True)
+        else:
+            print(f"\n[WARN] 目录 {dataset_dir} 既无 sample_list.json 也未设置 camera_profile，跳过")

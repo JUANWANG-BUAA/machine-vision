@@ -29,6 +29,8 @@ python detect_and_measure.py
 python detect_and_measure.py --config my_config.json
 python detect_and_measure.py --dataset data/dataset --output results.json
 python detect_and_measure.py --preprocess gaussian --refine
+python detect_and_measure.py --demo                  # 跑 dataset 前先跑单图 demo
+python detect_and_measure.py --dataset path/to/photos/  # 真实相机模式（需配置 camera_profile）
 
 # Evaluate results against ground truth
 python eval.py                                              # prints to stdout + auto-saves report
