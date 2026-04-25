@@ -1,0 +1,208 @@
+"""PnP and reprojection helpers shared by measurement scripts."""
+
+import cv2
+import numpy as np
+
+from vision.geometry import (
+    dist_coeffs_array,
+    quat_align,
+    quat_angle_deg,
+    quat_normalize,
+    tag_object_points,
+)
+
+
+PNP_FLAGS = {
+    "ITERATIVE": cv2.SOLVEPNP_ITERATIVE,
+    "P3P": cv2.SOLVEPNP_P3P,
+    "AP3P": cv2.SOLVEPNP_AP3P,
+    "IPPE": cv2.SOLVEPNP_IPPE,
+    "IPPE_SQUARE": cv2.SOLVEPNP_IPPE_SQUARE,
+    "SQPNP": cv2.SOLVEPNP_SQPNP,
+}
+
+
+def image_points_from_corners(corners):
+    return corners[0].reshape(4, 2).astype(np.float64)
+
+
+def solve_tag_pnp(corners, K, tag_size, dist_coeffs=None, flags="ITERATIVE"):
+    """Solve tag pose and return the project-standard measurement dict."""
+    obj_points = tag_object_points(tag_size)
+    img_points = image_points_from_corners(corners)
+    pnp_flag = PNP_FLAGS.get(flags, cv2.SOLVEPNP_ITERATIVE)
+    success, rvec, tvec = cv2.solvePnP(
+        obj_points, img_points, K, dist_coeffs_array(dist_coeffs),
+        flags=pnp_flag)
+
+    if not success:
+        return {"distance_m": None, "rvec": None, "tvec": None}
+    return {
+        "distance_m": float(np.linalg.norm(tvec)),
+        "rvec": rvec.flatten().tolist(),
+        "tvec": tvec.flatten().tolist(),
+    }
+
+
+def project_tag_points(rvec, tvec, K, tag_size, dist_coeffs=None):
+    projected, _ = cv2.projectPoints(
+        tag_object_points(tag_size), rvec, tvec, K, dist_coeffs_array(dist_coeffs))
+    return projected.reshape(-1, 2)
+
+
+def compute_reprojection_error(corners, rvec, tvec, K, tag_size, dist_coeffs=None):
+    projected = project_tag_points(rvec, tvec, K, tag_size, dist_coeffs)
+    detected = corners[0].reshape(4, 2)
+    error = np.linalg.norm(detected - projected, axis=1)
+    return float(np.mean(error)), projected
+
+
+def rvec_to_quat(rvec):
+    R, _ = cv2.Rodrigues(np.array(rvec, dtype=np.float64).reshape(3, 1))
+    trace = np.trace(R)
+    if trace > 0:
+        s = np.sqrt(trace + 1.0) * 2.0
+        w = 0.25 * s
+        x = (R[2, 1] - R[1, 2]) / s
+        y = (R[0, 2] - R[2, 0]) / s
+        z = (R[1, 0] - R[0, 1]) / s
+    else:
+        idx = int(np.argmax([R[0, 0], R[1, 1], R[2, 2]]))
+        if idx == 0:
+            s = np.sqrt(1.0 + R[0, 0] - R[1, 1] - R[2, 2]) * 2.0
+            w = (R[2, 1] - R[1, 2]) / s
+            x = 0.25 * s
+            y = (R[0, 1] + R[1, 0]) / s
+            z = (R[0, 2] + R[2, 0]) / s
+        elif idx == 1:
+            s = np.sqrt(1.0 + R[1, 1] - R[0, 0] - R[2, 2]) * 2.0
+            w = (R[0, 2] - R[2, 0]) / s
+            x = (R[0, 1] + R[1, 0]) / s
+            y = 0.25 * s
+            z = (R[1, 2] + R[2, 1]) / s
+        else:
+            s = np.sqrt(1.0 + R[2, 2] - R[0, 0] - R[1, 1]) * 2.0
+            w = (R[1, 0] - R[0, 1]) / s
+            x = (R[0, 2] + R[2, 0]) / s
+            y = (R[1, 2] + R[2, 1]) / s
+            z = 0.25 * s
+    return quat_normalize(np.array([w, x, y, z], dtype=np.float64))
+
+
+def quat_to_rvec(q):
+    q = quat_normalize(q)
+    w, x, y, z = q
+    R = np.array([
+        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
+    ], dtype=np.float64)
+    rvec, _ = cv2.Rodrigues(R)
+    return rvec
+
+
+def quat_to_euler_deg(q):
+    q = quat_normalize(q)
+    w, x, y, z = q
+    sinr_cosp = 2.0 * (w * x + y * z)
+    cosr_cosp = 1.0 - 2.0 * (x * x + y * y)
+    roll = np.degrees(np.arctan2(sinr_cosp, cosr_cosp))
+
+    sinp = 2.0 * (w * y - z * x)
+    if abs(sinp) >= 1.0:
+        pitch = np.degrees(np.copysign(np.pi / 2.0, sinp))
+    else:
+        pitch = np.degrees(np.arcsin(sinp))
+
+    siny_cosp = 2.0 * (w * z + x * y)
+    cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+    yaw = np.degrees(np.arctan2(siny_cosp, cosy_cosp))
+    return float(roll), float(pitch), float(yaw)
+
+
+def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
+                      flag="IPPE_SQUARE", max_rot_jump=45.0,
+                      max_trans_jump=0.20):
+    """Solve pose with IPPE candidate selection and optional temporal hold."""
+    obj_points = tag_object_points(tag_size)
+    img_points = image_points_from_corners(corners)
+    dc = dist_coeffs_array(dist_coeffs)
+
+    if flag == "IPPE_SQUARE":
+        try:
+            result = cv2.solvePnPGeneric(
+                obj_points, img_points, K, dc, flags=cv2.SOLVEPNP_IPPE_SQUARE
+            )
+            ok, rvecs, tvecs = result[0], result[1], result[2]
+            if ok and len(rvecs) > 0:
+                candidates = []
+                for rvec, tvec in zip(rvecs, tvecs):
+                    if float(tvec.reshape(-1)[2]) <= 0:
+                        continue
+                    R, _ = cv2.Rodrigues(rvec)
+                    if float(R[2, 2]) >= 0:
+                        continue
+                    err, _ = compute_reprojection_error(
+                        corners, rvec, tvec, K, tag_size, dc)
+                    temporal = 0.0
+                    jump_ok = True
+                    q = rvec_to_quat(rvec)
+                    rot = 0.0
+                    trans = 0.0
+                    if previous_pose is not None:
+                        prev_q, prev_t = previous_pose
+                        q = quat_align(q, prev_q)
+                        rot = quat_angle_deg(q, prev_q)
+                        trans = float(np.linalg.norm(
+                            tvec.reshape(3, 1) - prev_t.reshape(3, 1)))
+                        jump_ok = rot <= max_rot_jump and trans <= max_trans_jump
+                        temporal = 0.20 * rot + 60.0 * trans
+                    candidates.append((
+                        not jump_ok, err + temporal, err, rvec, tvec, q,
+                        len(rvecs), rot, trans))
+                if candidates:
+                    candidates.sort(key=lambda item: (item[0], item[1]))
+                    jump_rejected, _, err, rvec, tvec, q, count, rot, trans = candidates[0]
+                    if jump_rejected and previous_pose is not None:
+                        prev_q, prev_t = previous_pose
+                        prev_r = quat_to_rvec(prev_q)
+                        return {
+                            "distance_m": float(np.linalg.norm(prev_t)),
+                            "rvec": prev_r.flatten().tolist(),
+                            "tvec": prev_t.flatten().tolist(),
+                            "quat": prev_q.tolist(),
+                            "reproj_err": err,
+                            "candidates": count,
+                            "held": True,
+                            "jump_rot_deg": rot,
+                            "jump_trans_m": trans,
+                        }
+                    return {
+                        "distance_m": float(np.linalg.norm(tvec)),
+                        "rvec": rvec.flatten().tolist(),
+                        "tvec": tvec.flatten().tolist(),
+                        "quat": q.tolist(),
+                        "reproj_err": err,
+                        "candidates": count,
+                        "held": False,
+                        "jump_rot_deg": rot,
+                        "jump_trans_m": trans,
+                    }
+        except cv2.error:
+            pass
+
+    res = solve_tag_pnp(corners, K, tag_size, dist_coeffs=dist_coeffs,
+                        flags="ITERATIVE")
+    if res["distance_m"] is None:
+        return res
+    rvec = np.array(res["rvec"], dtype=np.float64).reshape(3, 1)
+    tvec = np.array(res["tvec"], dtype=np.float64).reshape(3, 1)
+    err, _ = compute_reprojection_error(corners, rvec, tvec, K, tag_size, dc)
+    res["reproj_err"] = err
+    res["candidates"] = 1
+    res["quat"] = rvec_to_quat(rvec).tolist()
+    res["held"] = False
+    res["jump_rot_deg"] = 0.0
+    res["jump_trans_m"] = 0.0
+    return res
+

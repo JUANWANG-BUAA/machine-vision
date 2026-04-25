@@ -15,6 +15,13 @@ import os
 import argparse
 from config import get_config
 from measure import METHODS
+from vision.detector import (
+    create_detector as _create_detector,
+    detect_tag as _detect_tag,
+    preprocess_image as _preprocess_image,
+)
+from vision.geometry import dist_coeffs_array, tag_object_points
+from vision.pnp import compute_reprojection_error as _compute_reprojection_error
 
 
 def create_detector(config=None):
@@ -25,14 +32,7 @@ def create_detector(config=None):
     Returns:
         ArUcoDetector实例
     """
-    if config is None:
-        config = get_config()
-
-    tag_cfg = config.tag
-    dictionary = cv2.aruco.getPredefinedDictionary(tag_cfg.family)
-    detector_params = cv2.aruco.DetectorParameters()
-    return cv2.aruco.ArucoDetector(dictionary, detector_params)
-
+    return _create_detector(config)
 
 def preprocess_image(image, method="bilateral"):
     """图像预处理：滤波去噪，提升角点检测精度
@@ -47,17 +47,7 @@ def preprocess_image(image, method="bilateral"):
     Returns:
         滤波后的图像
     """
-    if method == "none":
-        return image
-    elif method == "bilateral":
-        return cv2.bilateralFilter(image, 9, 75, 75)
-    elif method == "gaussian":
-        return cv2.GaussianBlur(image, (5, 5), 0)
-    elif method == "median":
-        return cv2.medianBlur(image, 5)
-    else:
-        return image
-
+    return _preprocess_image(image, method=method)
 
 def detect_tag(image, detector=None, config=None):
     """检测AprilTag，返回角点和ID
@@ -69,11 +59,7 @@ def detect_tag(image, detector=None, config=None):
     Returns:
         corners, ids
     """
-    if config is None:
-        config = get_config()
-
-    if detector is None:
-        detector = create_detector(config)
+    return _detect_tag(image, detector=detector, config=config)
 
     # 预处理
     preprocess_method = config.detection.preprocess
@@ -99,24 +85,8 @@ def compute_reprojection_error(corners, rvec, tvec, K, tag_size, dist_coeffs=Non
         mean_error: 平均重投影误差（像素）
         projected_corners: 投影后的角点
     """
-    obj_points = np.array([
-        [-tag_size/2,  tag_size/2, 0],
-        [ tag_size/2,  tag_size/2, 0],
-        [ tag_size/2, -tag_size/2, 0],
-        [-tag_size/2, -tag_size/2, 0]
-    ], dtype=np.float64)
-
-    dc = np.array(dist_coeffs, dtype=np.float64) if dist_coeffs else None
-    projected, _ = cv2.projectPoints(
-        obj_points, rvec, tvec, K, dc)
-    projected = projected.reshape(-1, 2)
-
-    detected = corners[0].reshape(4, 2)
-    error = np.linalg.norm(detected - projected, axis=1)
-    mean_error = float(np.mean(error))
-
-    return mean_error, projected
-
+    return _compute_reprojection_error(
+        corners, rvec, tvec, K, tag_size, dist_coeffs=dist_coeffs)
 
 def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None):
     """用重投影迭代优化角点
@@ -137,14 +107,8 @@ def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None
 
     max_iterations = config.detection.max_refine_iterations
     threshold = config.detection.refine_threshold
-    dc = np.array(dist_coeffs, dtype=np.float64) if dist_coeffs else None
-
-    obj_points = np.array([
-        [-tag_size/2,  tag_size/2, 0],
-        [ tag_size/2,  tag_size/2, 0],
-        [ tag_size/2, -tag_size/2, 0],
-        [-tag_size/2, -tag_size/2, 0]
-    ], dtype=np.float64)
+    dc = dist_coeffs_array(dist_coeffs)
+    obj_points = tag_object_points(tag_size)
 
     current_corners = corners[0].reshape(4, 2).astype(np.float64)
 

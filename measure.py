@@ -19,6 +19,7 @@ import math
 import cv2
 import numpy as np
 from config import get_config
+from vision.pnp import PNP_FLAGS, solve_tag_pnp
 
 # ── 注册表 ─────────────────────────────────────────────
 # name -> {"fn": callable, "gt": "eucl" | "depth"}
@@ -45,16 +46,6 @@ def register(name, fn, gt="eucl"):
 
 
 # ── PnP标志映射 ──────────────────────────────────────────
-
-PNP_FLAGS = {
-    "ITERATIVE": cv2.SOLVEPNP_ITERATIVE,
-    "P3P": cv2.SOLVEPNP_P3P,
-    "AP3P": cv2.SOLVEPNP_AP3P,
-    "IPPE": cv2.SOLVEPNP_IPPE,
-    "IPPE_SQUARE": cv2.SOLVEPNP_IPPE_SQUARE,
-    "SQPNP": cv2.SOLVEPNP_SQPNP,
-}
-
 
 # ── 内置算法 ───────────────────────────────────────────
 
@@ -111,27 +102,8 @@ def measure_pnp(corners, K, tag_size, dist_coeffs=None, flags="ITERATIVE"):
         dist_coeffs: 畸变系数列表或 None（仿真模式传 None，真实相机传标定值）
         flags: PnP求解方法 ("ITERATIVE", "P3P", "AP3P", "IPPE", "IPPE_SQUARE", "SQPNP")
     """
-    obj_points = np.array([
-        [-tag_size / 2,  tag_size / 2, 0],
-        [ tag_size / 2,  tag_size / 2, 0],
-        [ tag_size / 2, -tag_size / 2, 0],
-        [-tag_size / 2, -tag_size / 2, 0]
-    ], dtype=np.float64)
-    img_points = corners[0].reshape(4, 2).astype(np.float64)
-
-    pnp_flag = PNP_FLAGS.get(flags, cv2.SOLVEPNP_ITERATIVE)
-    success, rvec, tvec = cv2.solvePnP(
-        obj_points, img_points, K,
-        np.array(dist_coeffs, dtype=np.float64) if dist_coeffs else None,
-        flags=pnp_flag)
-
-    if not success:
-        return {"distance_m": None, "rvec": None, "tvec": None}
-    return {
-        "distance_m": float(np.linalg.norm(tvec)),
-        "rvec": rvec.flatten().tolist(),
-        "tvec": tvec.flatten().tolist(),
-    }
+    return solve_tag_pnp(corners, K, tag_size,
+                         dist_coeffs=dist_coeffs, flags=flags)
 
 
 # ── 带配置的算法包装器 ──────────────────────────────────
