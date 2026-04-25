@@ -14,30 +14,24 @@ import numpy as np
 
 from camera_profile import CameraProfile
 from config import get_config
+from vision.camera import UndistortCache
+from vision.detector import detect_tag
+from vision.pnp import solve_tag_pnp
 
 
 def create_detector(config):
-    dictionary = cv2.aruco.getPredefinedDictionary(config.tag.family)
-    params = cv2.aruco.DetectorParameters()
-    if hasattr(cv2.aruco, "CORNER_REFINE_SUBPIX"):
-        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-    return cv2.aruco.ArucoDetector(dictionary, params)
+    from vision.detector import create_detector as _create_detector
+    return _create_detector(config, refine_subpix=True)
 
 
 def measure_pnp(corners, K, tag_size, dist_coeffs=None):
-    obj_points = np.array([
-        [-tag_size/2,  tag_size/2, 0],
-        [ tag_size/2,  tag_size/2, 0],
-        [ tag_size/2, -tag_size/2, 0],
-        [-tag_size/2, -tag_size/2, 0],
-    ], dtype=np.float64)
-    img_points = corners[0].reshape(4, 2).astype(np.float64)
-    dc = np.array(dist_coeffs, dtype=np.float64) if dist_coeffs else None
-    ok, rvec, tvec = cv2.solvePnP(
-        obj_points, img_points, K, dc, flags=cv2.SOLVEPNP_ITERATIVE)
-    if not ok:
+    result = solve_tag_pnp(corners, K, tag_size,
+                           dist_coeffs=dist_coeffs, flags="ITERATIVE")
+    if result["distance_m"] is None:
         return None, None, None
-    return float(np.linalg.norm(tvec)), rvec, tvec
+    rvec = np.array(result["rvec"], dtype=np.float64).reshape(3, 1)
+    tvec = np.array(result["tvec"], dtype=np.float64).reshape(3, 1)
+    return result["distance_m"], rvec, tvec
 
 
 def draw_overlay(img, raw_dist, corrected_dist, tag_id, fps, has_tag,
@@ -68,14 +62,8 @@ def draw_overlay(img, raw_dist, corrected_dist, tag_id, fps, has_tag,
 
 
 def open_camera(index, width, height):
-    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-    if not cap.isOpened():
-        cap = cv2.VideoCapture(index)
-    if width:
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    if height:
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    return cap
+    from vision.camera import open_camera as _open_camera
+    return _open_camera(index, width, height)
 
 
 def main():
@@ -117,7 +105,7 @@ def main():
     os.makedirs(args.save_dir, exist_ok=True)
     detector = create_detector(cfg)
     tag_size = cfg.tag.size
-    new_K_cache = None
+    undistorter = UndistortCache(alpha=1.0)
     saved = 0
     last_time = time.time()
     fps = 0.0
@@ -150,20 +138,10 @@ def main():
                 K = raw_K
                 dist_coeffs = dc
             else:
-                # 先去畸变：每帧用 undistort
-                if new_K_cache is None:
-                    new_K_cache, _ = cv2.getOptimalNewCameraMatrix(
-                        raw_K, np.array(dc, dtype=np.float64), (w, h),
-                        alpha=1.0, newImgSize=(w, h)
-                    )
-                proc = cv2.undistort(
-                    frame, raw_K, np.array(dc, dtype=np.float64), None, new_K_cache
-                )
-                K = new_K_cache
+                proc, K = undistorter.apply(frame, raw_K, dc)
                 dist_coeffs = None
 
-            gray = cv2.cvtColor(proc, cv2.COLOR_BGR2GRAY)
-            corners, ids, _ = detector.detectMarkers(gray)
+            corners, ids = detect_tag(proc, detector=detector, config=cfg)
 
             raw_dist = corrected_dist = None
             tag_id = None

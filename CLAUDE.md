@@ -56,12 +56,33 @@ python compare_undistort.py --profile camera_profiles/calib_000.json --images "d
 python live_pose.py --camera 1 --profile camera_profiles/calib_000.json
 python live_pose.py --camera 1 --profile camera_profiles/calib_000.json --raw-detect --pnp-flag IPPE_SQUARE
 
+# Measure distance between points on AprilTag plane
+python measure_on_plane.py --camera 1 --profile camera_profiles/cam_1920x1080.json
+
 # Evaluate real-world distance measurements (filenames encode GT)
 python eval_real_distance.py --profile camera_profiles/calib_000.json
 python eval_real_distance.py --images "data/real_distance/*.jpg" --profile camera_profiles/calib_000.json --labels labels.csv
+
+# Evaluate 6DOF pose on real photos + linear fit → data/results/real_distance/
+python eval_6dof.py --profile camera_profiles/calib_000.json
+python eval_6dof.py --images "data/real_distance/*.jpg" --profile camera_profiles/calib_000.json
+
+# Real-time distance measurement with optional regression correction
+python live_measure.py --camera 1 --profile camera_profiles/calib_000.json
+python live_measure.py --camera 1 --profile camera_profiles/calib_000.json --raw-detect --regression none
 ```
 
 Dependencies: `opencv-python>=4.8.0`, `numpy>=1.24.0` (see `requirements.txt`). Run with conda env `cv`: `conda run -n cv python <script>`.
+
+## Development & Testing
+
+No test framework configured. Validate changes with:
+```bash
+python measure.py --image data/images/test_000.png   # quick single-image check
+python detect_and_measure.py && python eval.py        # full pipeline
+```
+
+Use concise imperative commit subjects (e.g., `Add PnP solver configuration`). Include commands run and note any generated data updates. Keep regenerated datasets out of commits unless the PR specifically changes them.
 
 ## Configuration System
 
@@ -147,6 +168,9 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 | `compare_undistort.py` | Side-by-side original/undistorted images; measures reprojection error with and without distortion model. Outputs metrics CSV + summary JSON. |
 | `live_pose.py` | Real-time camera feed pose preview. Uses IPPE_SQUARE solver, temporal pose smoothing (quaternion SLERP), configurable anti-jump filtering. |
 | `eval_real_distance.py` | Evaluates real-world distance accuracy. Parses GT distance from filenames (`d050`=0.50m) or `--labels` CSV. Outputs per-method summary + linear fit. |
+| `eval_6dof.py` | Real-photo 6DOF pose evaluation: PnP tvec + Euler angles relative to front-facing, with linear regression and CSV output. |
+| `live_measure.py` | Real-time PnP distance with optional regression correction. Undistorts each frame before detection (or `--raw-detect`). |
+| `measure_on_plane.py` | Interactive coplanar measurement. Click two points on the camera feed → 3D distance on the AprilTag plane. |
 | `_writer.py` | Utility: reads stdin and writes to a file (`python -c "..." | python _writer.py output.txt`). |
 
 ### Coordinate Systems (consistent across all files)

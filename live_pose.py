@@ -16,6 +16,7 @@ import numpy as np
 from camera_profile import CameraProfile
 from config import get_config
 from measure import measure_pnp
+from vision.camera import UndistortCache
 
 
 OBJ_POINTS_CACHE = {}
@@ -345,7 +346,7 @@ def main():
     last_time = time.time()
     fps = 0.0
     smoother = PoseSmoother(alpha=max(0.0, min(1.0, args.smooth_alpha)))
-    new_K_cache = None
+    undistorter = UndistortCache(alpha=1.0)
 
     print(f"Camera : {args.camera}")
     print(f"Profile: {args.profile}")
@@ -373,15 +374,7 @@ def main():
                 K = raw_K
                 dist_coeffs = raw_dist_coeffs
             else:
-                if new_K_cache is None:
-                    dc = np.array(raw_dist_coeffs, dtype=np.float64)
-                    new_K_cache, _ = cv2.getOptimalNewCameraMatrix(
-                        raw_K, dc, (w, h), alpha=1.0, newImgSize=(w, h)
-                    )
-                proc = cv2.undistort(
-                    frame, raw_K, np.array(raw_dist_coeffs, dtype=np.float64), None, new_K_cache
-                )
-                K = new_K_cache
+                proc, K = undistorter.apply(frame, raw_K, raw_dist_coeffs)
                 dist_coeffs = None
 
             corners, ids = detect_tag(proc, detector=detector, config=cfg)

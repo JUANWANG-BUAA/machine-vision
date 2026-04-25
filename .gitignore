@@ -6,12 +6,6 @@ __pycache__/
 dist/
 build/
 
-# 生成数据（可被 pipeline 重新生成）
-data/
-
-# 相机标定文件（个人设备参数，不通用）
-camera_profiles/
-
 # 编辑器
 .vscode/
 .idea/
