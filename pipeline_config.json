@@ -1,0 +1,126 @@
+{
+    "_comment": "AprilTag单目视觉仿真与测距系统 - 统一配置文件",
+
+    "camera": {
+        "fx": 1600.0,
+        "fy": 1600.0,
+        "cx": 960.0,
+        "cy": 540.0,
+        "image_width": 1920,
+        "image_height": 1080
+    },
+
+    "tag": {
+        "size": 0.1,
+        "family": "DICT_APRILTAG_36h11",
+        "tag_id": 0
+    },
+
+    "detection": {
+        "preprocess": "bilateral",
+        "refine_corners": false,
+        "max_refine_iterations": 3,
+        "refine_threshold": 0.5
+    },
+
+    "algorithms": {
+        "pixel_ratio": {
+            "enabled": true,
+            "gt_type": "depth"
+        },
+        "pixel_ratio_corrected": {
+            "enabled": true,
+            "gt_type": "depth"
+        },
+        "pnp": {
+            "enabled": true,
+            "gt_type": "eucl",
+            "flags": "ITERATIVE"
+        }
+    },
+
+    "degradation": {
+        "enabled": true,
+        "lens_distortion": {
+            "enabled": true,
+            "k1_range": [-0.15, -0.05],
+            "k2_range": [0.01, 0.06],
+            "p1_range": [-0.005, 0.005],
+            "p2_range": [-0.005, 0.005]
+        },
+        "defocus_blur": {
+            "enabled": true,
+            "kernel_range": [0, 4]
+        },
+        "sensor_noise": {
+            "enabled": true,
+            "sigma_range": [0, 8]
+        },
+        "brightness_jitter": {
+            "enabled": true,
+            "delta_range": [-20, 20],
+            "contrast_range": [0.9, 1.1]
+        },
+        "jpeg_compression": {
+            "enabled": true,
+            "quality_range": [60, 95]
+        }
+    },
+
+    "simulator": {
+        "validity": {
+            "front_facing_threshold_deg": 70,
+            "min_edge_px": 20,
+            "min_depth": 0.01
+        },
+        "background_color": [128, 128, 128],
+        "random_seed": 42
+    },
+
+    "dataset": {
+        "output_dir": "data/dataset",
+        "sweeps": [
+            {
+                "type": "face_approach",
+                "z_range": [0.2, 1.5],
+                "z_step": 0.1
+            },
+            {
+                "type": "horizontal",
+                "x_range": [-1.0, 1.0],
+                "x_step": 0.1,
+                "z": 0.6
+            },
+            {
+                "type": "yaw",
+                "yaw_range": [-60, 60],
+                "yaw_step": 5,
+                "z": 0.6
+            },
+            {
+                "type": "pitch",
+                "pitch_range": [-40, 40],
+                "pitch_step": 5,
+                "z": 0.6
+            },
+            {
+                "type": "random",
+                "n": 200,
+                "seed": 42,
+                "x": [-0.5, 0.5],
+                "y": [-0.3, 0.3],
+                "z": [0.3, 1.5],
+                "yaw": [-30, 30],
+                "pitch": [-20, 20],
+                "roll": [-10, 10]
+            }
+        ]
+    },
+
+    "pipeline": {
+        "input_dir": "data/dataset",
+        "output_dir": "data/results",
+        "debug_dir": "data/debug",
+        "verbose": true
+    }
+}

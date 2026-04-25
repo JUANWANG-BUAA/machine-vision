@@ -1,0 +1,172 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Project Overview
+
+AprilTag monocular vision simulation and distance measurement system. Generates synthetic AprilTag images with known 6DOF poses, applies realistic camera degradation, then evaluates distance estimation algorithms against ground truth.
+
+## Commands
+
+```bash
+# Generate test images (5 cases) → data/images/
+python simulator.py
+python simulator.py --seed 123                 # override random seed
+
+# Generate dataset from config → data/dataset/
+python dataset_gen.py                          # uses pipeline_config.json
+python dataset_gen.py --config my_config.json  # custom config
+python dataset_gen.py --no-degrade             # disable degradation
+python dataset_gen.py --seed 123               # override random seed
+
+# Quick-test a single image (all algorithms, during development)
+python measure.py --image data/images/test_000.png
+
+# Run detection and distance measurement → data/results/results.json
+python detect_and_measure.py
+python detect_and_measure.py --config my_config.json
+python detect_and_measure.py --dataset data/dataset --output results.json
+python detect_and_measure.py --preprocess gaussian --refine
+
+# Evaluate results against ground truth
+python eval.py                                              # prints to stdout + auto-saves report
+python eval.py --output reports/result.json                 # custom report path
+python eval.py --results data/results/results.json --dataset data/dataset
+
+# Visualize detection intermediates → data/debug/
+python visualize.py
+python visualize.py --max-images 10
+python visualize.py --dataset data/dataset --output data/debug
+```
+
+Dependencies: `opencv-python>=4.8.0`, `numpy>=1.24.0` (see `requirements.txt`). Run with conda env `cv`: `conda run -n cv python <script>`.
+
+## Configuration System
+
+**Single source of truth**: `pipeline_config.json`. All modules read from `config.py` which loads this file. Every parameter is configurable — no hardcoded values.
+
+Every script supports `--config <path>` to use a custom config file. Some scripts support additional CLI overrides (e.g., `--no-degrade`, `--preprocess`, `--refine`).
+
+| Config section | Controls |
+|---|---|
+| `camera` | fx, fy, cx, cy, image_width, image_height |
+| `tag` | size, family (string name), tag_id |
+| `detection` | preprocess method, corner refinement toggle/params |
+| `algorithms` | per-method enable/gt_type/flags (e.g., PnP solver variant) |
+| `degradation` | per-stage enable toggle + parameter ranges |
+| `simulator` | validity thresholds, background color |
+| `dataset` | output_dir, sweep definitions |
+| `pipeline` | input_dir, output_dir, debug_dir |
+
+### Adding a New Algorithm
+
+1. Define in `measure.py`:
+```python
+def measure_my_algo(corners, K, tag_size):
+    c = corners[0].reshape(4, 2)
+    return {"distance_m": Z, "rvec": None, "tvec": None}
+
+register("my_algo", measure_my_algo, gt="depth")  # or gt="eucl"
+```
+
+2. Enable in `pipeline_config.json` under `algorithms`:
+```json
+"my_algo": {"enabled": true, "gt_type": "depth"}
+```
+
+3. Quick-test with a single image:
+```bash
+python measure.py --image data/images/test_000.png
+```
+
+4. Run full pipeline:
+```bash
+python detect_and_measure.py && python eval.py
+```
+
+`detect_and_measure.py` and `eval.py` auto-discover it.
+
+### Algorithm Parameters
+
+Algorithms can declare configurable parameters in `pipeline_config.json`:
+```json
+"my_algo": {
+    "enabled": true,
+    "gt_type": "depth",
+    "params": {"threshold": 0.05, "max_iter": 10}
+}
+```
+
+Read them at runtime in your algorithm:
+```python
+cfg = get_config()
+threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
+```
+
+## Architecture
+
+**Pipeline**: `simulator.py` → `dataset_gen.py` → `detect_and_measure.py` → `eval.py` → `visualize.py`
+
+| File | Role |
+|------|------|
+| `config.py` | Config classes + JSON loader. All modules import `get_config()`. **`get_config()` caches globally** — call `reload_config(path)` to force reload. Backward-compat exports: `K`, `IMAGE_W`, `IMAGE_H`, `TAG_SIZE`, `TAG_FAMILY`. |
+| `pipeline_config.json` | Central config file. Edit this to change any parameter without touching code. |
+| `simulator.py` | Core engine. `simulate(x,y,z,yaw,pitch,roll)` renders tag + JSON annotation. |
+| `image_noise.py` | Camera degradation pipeline: lens distortion → defocus blur → sensor noise → brightness jitter → JPEG compression. All params from config. |
+| `dataset_gen.py` | Generates parametric sweeps from config. Supports `--config`, `--no-degrade`, `--output-dir`. |
+| `detect_and_measure.py` | Detection (aruco) + iterates registered algorithms from `measure.py`. Supports `--config`, `--dataset`, `--output`, `--preprocess`, `--refine`. When run as `__main__`, always processes a single demo image (`data/images/test_000.png`) before the full dataset. |
+| `measure.py` | **Algorithm registry.** Interface: `fn(corners, K, tag_size) -> {"distance_m", "rvec", "tvec"}`. Extra keys in return dict flow through to `results.json`. Built-in: `pixel_ratio` (gt=depth), `pnp` (gt=eucl). |
+| `eval.py` | Auto-discovers `distance_*` keys, evaluates against GT from registry. Supports `--config`, `--results`, `--dataset`, `--output`. Default report: `data/results/report_TIMESTAMP.json`. |
+| `visualize.py` | Debug visualization: corners, edge lengths, PnP axes, GT overlay. Supports `--config`, `--dataset`, `--output`, `--max-images`. |
+| `_writer.py` | Utility: reads stdin and writes to a file (`python -c "..." | python _writer.py output.txt`). |
+
+### Coordinate Systems (consistent across all files)
+
+- World {W}: origin at tag center, X-right, Y-up, Z-outward (toward camera)
+- Camera {C}: X-right, Y-down, Z-forward (optical axis)
+- Image: u-right, v-down (standard pixel coords)
+- Zero pose (yaw=pitch=roll=0): camera on the tag's Z-axis, looking at tag center
+
+Euler angles: Yaw=rotate around Y_W, Pitch=rotate around X_W, Roll=rotate around Z_W. Applied as `R = R_roll @ R_pitch @ R_yaw @ R_flip`, where `R_flip = diag(1, -1, -1)` converts from world Y-up to camera Y-down.
+
+### Corner Ordering
+
+All corners (both 3D object points and 2D projections) follow: **TL → TR → BR → BL** (clockwise from top-left in world coords). Changing it breaks PnP.
+
+### Validity Rules (simulator)
+
+Configurable via `simulator.validity` in `pipeline_config.json`:
+- Front-facing: tag normal within threshold° of camera axis
+- Fully in frame: all projected corners within image bounds
+- Minimum edge length ≥ min_edge_px
+- Depth > min_depth
+
+### JSON Annotation Schema (output of `simulate()`)
+
+```json
+{
+  "pose_world": {
+    "position_m": {"x": 0, "y": 0, "z": 1.0},
+    "orientation_deg": {"yaw": 0, "pitch": 0, "roll": 0},
+    "distance_euclidean_m": 1.0,
+    "distance_depth_m": 1.0
+  },
+  "rotation_cam": {"rvec": [0.0, 0.0, 0.0]},
+  "projection": {"corners_2d": [[u0,v0],[u1,v1],[u2,v2],[u3,v3]], "avg_edge_px": 160.0},
+  "validity": {"depth": true, "in_frame": true, "min_edge_px": 160, "avg_edge_px": 160, "scale_ok": true, "front_facing": true},
+  "valid": true
+}
+```
+
+## Data Layout
+
+```
+data/
+  dataset/          # Generated by dataset_gen.py
+    *.png / *.json  # Per-sample image + ground truth
+    sample_list.json
+  images/           # Test images from simulator.py
+  results/          # detect_and_measure.py output
+    results.json
+  debug/            # visualize.py output (annotated PNGs + intermediates.json)
+```
