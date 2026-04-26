@@ -1,0 +1,1 @@
+"""Simulation pipeline: tag rendering, camera degradation, dataset generation."""

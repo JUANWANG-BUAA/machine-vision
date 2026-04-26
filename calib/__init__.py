@@ -1,0 +1,1 @@
+"""Camera calibration: checkerboard capture, calibration, undistortion comparison."""
