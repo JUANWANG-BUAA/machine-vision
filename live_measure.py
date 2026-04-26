@@ -14,24 +14,9 @@ import numpy as np
 
 from camera_profile import CameraProfile
 from config import get_config
-from vision.camera import UndistortCache
-from vision.detector import detect_tag
+from vision.camera import UndistortCache, open_camera
+from vision.detector import create_detector, detect_tag
 from vision.pnp import solve_tag_pnp
-
-
-def create_detector(config):
-    from vision.detector import create_detector as _create_detector
-    return _create_detector(config, refine_subpix=True)
-
-
-def measure_pnp(corners, K, tag_size, dist_coeffs=None):
-    result = solve_tag_pnp(corners, K, tag_size,
-                           dist_coeffs=dist_coeffs, flags="ITERATIVE")
-    if result["distance_m"] is None:
-        return None, None, None
-    rvec = np.array(result["rvec"], dtype=np.float64).reshape(3, 1)
-    tvec = np.array(result["tvec"], dtype=np.float64).reshape(3, 1)
-    return result["distance_m"], rvec, tvec
 
 
 def draw_overlay(img, raw_dist, corrected_dist, tag_id, fps, has_tag,
@@ -59,11 +44,6 @@ def draw_overlay(img, raw_dist, corrected_dist, tag_id, fps, has_tag,
                     color if i == 0 else (255, 255, 255), 2, cv2.LINE_AA)
         y += 30
     return display
-
-
-def open_camera(index, width, height):
-    from vision.camera import open_camera as _open_camera
-    return _open_camera(index, width, height)
 
 
 def main():
@@ -103,7 +83,7 @@ def main():
         raise SystemExit(f"Cannot open camera {args.camera}")
 
     os.makedirs(args.save_dir, exist_ok=True)
-    detector = create_detector(cfg)
+    detector = create_detector(cfg, refine_subpix=True)
     tag_size = cfg.tag.size
     undistorter = UndistortCache(alpha=1.0)
     saved = 0
@@ -148,7 +128,9 @@ def main():
 
             if ids is not None and len(ids) > 0:
                 tag_id = int(ids[0][0])
-                raw_dist, _, _ = measure_pnp(corners, K, tag_size, dist_coeffs)
+                pnp_result = solve_tag_pnp(corners, K, tag_size,
+                                           dist_coeffs=dist_coeffs, flags="ITERATIVE")
+                raw_dist = pnp_result["distance_m"]
                 cv2.aruco.drawDetectedMarkers(proc, corners, ids)
                 if raw_dist is not None:
                     corrected_dist = (raw_dist - intercept) / slope if use_regression else raw_dist

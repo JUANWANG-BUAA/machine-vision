@@ -10,8 +10,8 @@ AprilTag monocular vision simulation and distance measurement system. Generates 
 
 ```bash
 # Generate test images (5 cases) → data/images/
-python simulator.py
-python simulator.py --seed 123                 # override random seed
+python -m sim.simulator
+python -m sim.simulator --seed 123              # override random seed
 
 # Generate dataset from config → data/dataset/
 python dataset_gen.py                          # uses pipeline_config.json
@@ -23,7 +23,6 @@ python dataset_gen.py --seed 123               # override random seed
 python measure.py --image data/images/test_000.png
 python measure.py --image path/to/real_photo.jpg --camera-profile camera_profiles/my_cam.json
 
-# Camera calibration (checkerboard) → camera_profiles/
 # Run detection and distance measurement → data/results/results.json
 python detect_and_measure.py
 python detect_and_measure.py --config my_config.json
@@ -43,33 +42,34 @@ python visualize.py --max-images 10
 python visualize.py --dataset data/dataset --output data/debug
 
 # Camera calibration (checkerboard) → camera_profiles/
-python calibrate_camera.py --images data/calib/*.jpg --pattern 9x6 --square 0.025 --output camera_profiles/my_cam.json
+python -m calib.calibrate --images data/calib/*.jpg --pattern 9x6 --square 0.025 --output camera_profiles/my_cam.json
 
 # Interactive checkerboard capture with real-time quality checks → data/calib/
-python capture_calib.py --camera 1 --pattern 9x6
-python capture_calib.py --camera 1 --width 1920 --height 1080
+python -m calib.capture --camera 1 --pattern 9x6
+python -m calib.capture --camera 1 --width 1920 --height 1080
 
 # Compare calibrated vs uncalibrated distortion correction → data/undistort_compare/
-python compare_undistort.py --profile camera_profiles/calib_000.json --images "data/calib/*.jpg"
+python -m calib.undistort --profile camera_profiles/cam_1920x1080.json --images "data/calib/*.jpg"
 
 # Live AprilTag pose preview (real-time camera stream)
-python live_pose.py --camera 1 --profile camera_profiles/calib_000.json
-python live_pose.py --camera 1 --profile camera_profiles/calib_000.json --raw-detect --pnp-flag IPPE_SQUARE
+python live_pose.py --camera 1 --profile camera_profiles/cam_1920x1080.json
+python live_pose.py --camera 1 --profile camera_profiles/cam_1920x1080.json --raw-detect --pnp-flag IPPE_SQUARE
 
 # Measure distance between points on AprilTag plane
 python measure_on_plane.py --camera 1 --profile camera_profiles/cam_1920x1080.json
 
 # Evaluate real-world distance measurements (filenames encode GT)
-python eval_real_distance.py --profile camera_profiles/calib_000.json
-python eval_real_distance.py --images "data/real_distance/*.jpg" --profile camera_profiles/calib_000.json --labels labels.csv
+python eval_real_distance.py --profile camera_profiles/cam_1920x1080.json
+python eval_real_distance.py --images "data/real_distance/*.jpg" --profile camera_profiles/cam_1920x1080.json --labels labels.csv
 
 # Evaluate 6DOF pose on real photos + linear fit → data/results/real_distance/
-python eval_6dof.py --profile camera_profiles/calib_000.json
-python eval_6dof.py --images "data/real_distance/*.jpg" --profile camera_profiles/calib_000.json
+python eval_6dof.py --profile camera_profiles/cam_1920x1080.json
+python eval_6dof.py --images "data/real_distance/*.jpg" --profile camera_profiles/cam_1920x1080.json
 
 # Real-time distance measurement with optional regression correction
-python live_measure.py --camera 1 --profile camera_profiles/calib_000.json
-python live_measure.py --camera 1 --profile camera_profiles/calib_000.json --raw-detect --regression none
+python live_measure.py --camera 1 --profile camera_profiles/cam_1920x1080.json
+python live_measure.py --camera 1 --profile camera_profiles/cam_1920x1080.json --raw-detect --regression none
+
 ```
 
 Dependencies: `opencv-python>=4.8.0`, `numpy>=1.24.0` (see `requirements.txt`). Run with conda env `cv`: `conda run -n cv python <script>`.
@@ -106,12 +106,13 @@ Every script supports `--config <path>` to use a custom config file. Some script
 
 1. Define in `measure.py`:
 ```python
-def measure_my_algo(corners, K, tag_size):
+def measure_my_algo(corners, K, tag_size, dist_coeffs=None):
     c = corners[0].reshape(4, 2)
     return {"distance_m": Z, "rvec": None, "tvec": None}
 
 register("my_algo", measure_my_algo, gt="depth")  # or gt="eucl"
 ```
+`dist_coeffs` is `None` in synthetic mode; in real-camera mode it carries the calibrated distortion coefficients.
 
 2. Enable in `pipeline_config.json` under `algorithms`:
 ```json
@@ -149,7 +150,13 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 
 ## Architecture
 
-**Pipeline (synthetic mode)**: `simulator.py` → `dataset_gen.py` → `detect_and_measure.py` → `eval.py` → `visualize.py`
+**Pipeline (synthetic mode)**: `sim/` → `dataset_gen.py` → `detect_and_measure.py` → `eval.py` → `visualize.py`
+
+**Package structure**:
+- `sim/` — simulation engine (`simulator.py`, `noise.py`)
+- `calib/` — camera calibration tools (`calibrate.py`, `capture.py`, `undistort.py`)
+- `vision/` — shared vision helpers (detector, geometry, PnP, camera, drawing)
+- Root `.py` files are core pipeline + entry-point scripts
 
 **Dual-mode operation**: Every script that processes images has two modes — (a) **synthetic** mode uses embedded camera params and loads GT from sidecar `.json` files; (b) **real camera** mode loads a `CameraProfile` (calibrated K + dist_coeffs) and treats image filenames as the key, with no GT files.
 
@@ -163,30 +170,34 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 | `vision/camera.py` | `open_camera()`, `UndistortCache` (cached distortion-remap maps per resolution) |
 | `vision/drawing.py` | `draw_text()`, `draw_axes()` — OpenCV overlay helpers |
 
-`live_pose.py` historically duplicates some of these (quaternion, solve_pose_stable) — the `vision/` package is the canonical source for new code.
+`live_pose.py` has been migrated to import from `vision/`. Use `vision/` as the canonical source for new code.
 
-### Anti-Jump Filtering (real-time pose tools)
+### Anti-Jump Filtering (live_pose.py)
 
-`live_pose.py` / `live_measure.py` use a multi-stage smoothing pipeline:
+`live_pose.py` uses a multi-stage smoothing pipeline:
 1. **PoseSmoother**: exponential moving average of quaternion (SLERP) + tvec (linear)
 2. **Temporal hold** in `solve_pose_stable()`: IPPE_SQUARE returns up to 4 candidate poses; reject candidates whose rotation/translation jumps exceed thresholds, holding previous pose instead
 3. Configurable via CLI: `--smooth-alpha`, `--max-rot-jump`, `--max-trans-jump`
+
+**Live tool mode selection**: Both `live_pose.py` and `live_measure.py` default to undistorting each frame before detection (higher accuracy). Use `--raw-detect` to skip undistortion and instead pass `dist_coeffs` to the PnP solver — faster but potentially less accurate corner detection.
+
+`live_measure.py` loads regression correction from `data/results/real_distance/linear_regression.json` by default (generated by `eval_real_distance.py`). Use `--regression none` to disable.
 
 | File | Role |
 |------|------|
 | `config.py` | Config classes + JSON loader. All modules import `get_config()`. **`get_config()` caches globally** — call `reload_config(path)` to force reload. Backward-compat exports: `K`, `IMAGE_W`, `IMAGE_H`, `TAG_SIZE`, `TAG_FAMILY`. |
 | `pipeline_config.json` | Central config file. Edit this to change any parameter without touching code. |
-| `simulator.py` | Core engine. `simulate(x,y,z,yaw,pitch,roll)` renders tag + JSON annotation. |
-| `image_noise.py` | Camera degradation pipeline: lens distortion → defocus blur → sensor noise → brightness jitter → JPEG compression. All params from config. |
+| `sim/simulator.py` | Core engine. `simulate(x,y,z,yaw,pitch,roll)` renders tag + JSON annotation. |
+| `sim/noise.py` | Camera degradation pipeline: lens distortion → defocus blur → sensor noise → brightness jitter → JPEG compression. All params from config. |
 | `dataset_gen.py` | Generates parametric sweeps from config. Supports `--config`, `--no-degrade`, `--output-dir`. |
-| `detect_and_measure.py` | Detection (aruco) + iterates registered algorithms from `measure.py`. Supports `--config`, `--dataset`, `--output`, `--preprocess`, `--refine`. When run as `__main__`, always processes a single demo image (`data/images/test_000.png`) before the full dataset. |
-| `measure.py` | **Algorithm registry.** Interface: `fn(corners, K, tag_size) -> {"distance_m", "rvec", "tvec"}`. Extra keys in return dict flow through to `results.json`. Built-in: `pixel_ratio` (gt=depth), `pnp` (gt=eucl). |
+| `detect_and_measure.py` | Detection (aruco) + iterates registered algorithms from `measure.py`. Supports `--config`, `--dataset`, `--output`, `--preprocess`, `--refine`, `--demo`. |
+| `measure.py` | **Algorithm registry.** Interface: `fn(corners, K, tag_size, dist_coeffs=None) -> {"distance_m", "rvec", "tvec"}`. Extra keys in return dict flow through to `results.json`. Built-in: `pixel_ratio` (gt=depth), `pixel_ratio_corrected` (gt=depth), `pnp` (gt=eucl). |
 | `eval.py` | Auto-discovers `distance_*` keys, evaluates against GT from registry. Supports `--config`, `--results`, `--dataset`, `--output`. Default report: `data/results/report_TIMESTAMP.json`. |
 | `visualize.py` | Debug visualization: corners, edge lengths, PnP axes, GT overlay. Supports `--config`, `--dataset`, `--output`, `--max-images`. |
-| `camera_profile.py` | CameraProfile dataclass — K, dist_coeffs, resolution scaling, JSON save/load. No cv2 dependency. |
-| `calibrate_camera.py` | Checkerboard camera calibration. `python calibrate_camera.py --images *.jpg --pattern 9x6 --square 0.025` → camera profile JSON. |
-| `capture_calib.py` | Interactive checkerboard capture with live quality checks (blur, coverage, brightness, margin). Saves validated frames to `data/calib/`. |
-| `compare_undistort.py` | Side-by-side original/undistorted images; measures reprojection error with and without distortion model. Outputs metrics CSV + summary JSON. |
+| `camera_profile.py` | CameraProfile dataclass — K, dist_coeffs, JSON save/load. `get_scaled_K(w, h)` returns K scaled to arbitrary resolution, so calibration works even when the camera runs at a different resolution than it was calibrated at. No cv2 dependency. |
+| `calib/calibrate.py` | Checkerboard camera calibration → camera profile JSON. Run: `python -m calib.calibrate`. |
+| `calib/capture.py` | Interactive checkerboard capture with live quality checks (blur, coverage, brightness, margin). Saves to `data/calib/`. Run: `python -m calib.capture`. |
+| `calib/undistort.py` | Side-by-side original/undistorted images; reprojection error metrics. Outputs CSV + JSON to `data/undistort_compare/`. Run: `python -m calib.undistort`. |
 | `live_pose.py` | Real-time camera feed pose preview. Uses IPPE_SQUARE solver, temporal pose smoothing (quaternion SLERP), configurable anti-jump filtering. |
 | `eval_real_distance.py` | Evaluates real-world distance accuracy. Parses GT distance from filenames (`d050`=0.50m) or `--labels` CSV. Outputs per-method summary + linear fit. |
 | `eval_6dof.py` | Real-photo 6DOF pose evaluation: PnP tvec + Euler angles relative to front-facing, with linear regression and CSV output. |
@@ -243,7 +254,7 @@ data/
   results/          # detect_and_measure.py + eval.py output
     results.json        # detection + measurement results
     report_*.json       # eval.py auto-generated evaluation reports
-    real_distance/      # eval_6dof.py outputs (CSV, regression plots)
+    real_distance/      # eval_real_distance.py + eval_6dof.py outputs (CSV, regression plots)
   debug/            # visualize.py output (annotated PNGs + intermediates.json)
   calib/            # Checkerboard calibration images (from capture_calib.py)
   undistort_compare/ # compare_undistort.py side-by-side visuals + metrics

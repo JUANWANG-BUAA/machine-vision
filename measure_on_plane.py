@@ -20,7 +20,9 @@ import numpy as np
 
 from camera_profile import CameraProfile
 from config import get_config
-from vision.camera import UndistortCache
+from vision.camera import UndistortCache, open_camera
+from vision.detector import create_detector, detect_tag
+from vision.drawing import draw_axes, draw_text
 from vision.geometry import dist_coeffs_array, tag_object_points
 from vision.pnp import PNP_FLAGS
 
@@ -60,33 +62,6 @@ def ray_plane_intersection(uv, K, rvec, tvec):
 
 def point_distance_3d(p1, p2):
     return float(np.linalg.norm(p1 - p2))
-
-
-def create_detector(config):
-    from vision.detector import create_detector as _create_detector
-    return _create_detector(config, refine_subpix=True)
-
-
-def detect_tag(image, detector, config):
-    from vision.detector import detect_tag as _detect_tag
-    return _detect_tag(image, detector=detector, config=config)
-
-
-def draw_axes(img, rvec, tvec, K, dist_coeffs, tag_size):
-    from vision.drawing import draw_axes as _draw_axes
-    return _draw_axes(img, rvec, tvec, K, dist_coeffs, tag_size,
-                      thickness=2, label_offset=(4, -4))
-
-
-def draw_text(img, lines, ok=True):
-    from vision.drawing import draw_text as _draw_text
-    return _draw_text(img, lines, ok=ok, font_scale=0.60,
-                      line_step=26, copy=False)
-
-
-def open_camera(index, width, height):
-    from vision.camera import open_camera as _open_camera
-    return _open_camera(index, width, height)
 
 
 class CoplanarMeasurer:
@@ -191,7 +166,7 @@ def main():
         raise SystemExit(f"Cannot open camera {args.camera}")
 
     os.makedirs(args.save_dir, exist_ok=True)
-    detector = create_detector(cfg)
+    detector = create_detector(cfg, refine_subpix=True)
     tag_size = cfg.tag.size
     raw_dist_coeffs = profile.dist_coeffs
     measurer = CoplanarMeasurer()
@@ -257,7 +232,8 @@ def main():
                     obj_points, img_points, K, dc, flags=pnp_flag)
                 if ok_pnp and float(np.linalg.norm(tvec)) > 0:
                     tag_pose = (rvec, tvec)
-                    draw_axes(display, rvec, tvec, K, dist_coeffs, tag_size)
+                    draw_axes(display, rvec, tvec, K, dist_coeffs, tag_size,
+                              thickness=2, label_offset=(4, -4))
 
             # Handle mouse clicks
             if mouse_state.get("action") == "clear_last":
@@ -294,7 +270,8 @@ def main():
                 lines.append("Click two points on the same plane as the tag")
 
             lines.append(f"fps: {fps:.1f}  mode: {'raw' if args.raw_detect else 'undistorted'}")
-            draw_text(display, lines, ok=tag_found)
+            draw_text(display, lines, ok=tag_found, font_scale=0.60,
+                      line_step=26, copy=False)
 
             cv2.imshow("Measure on Plane", display)
 

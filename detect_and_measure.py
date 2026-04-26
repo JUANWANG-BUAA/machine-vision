@@ -15,78 +15,10 @@ import os
 import argparse
 from config import get_config
 from measure import METHODS
-from vision.detector import (
-    create_detector as _create_detector,
-    detect_tag as _detect_tag,
-    preprocess_image as _preprocess_image,
-)
+from vision.detector import create_detector, detect_tag, preprocess_image
 from vision.geometry import dist_coeffs_array, tag_object_points
-from vision.pnp import compute_reprojection_error as _compute_reprojection_error
+from vision.pnp import compute_reprojection_error
 
-
-def create_detector(config=None):
-    """创建ArUco检测器
-
-    Args:
-        config: 配置对象，None则使用默认配置
-    Returns:
-        ArUcoDetector实例
-    """
-    return _create_detector(config)
-
-def preprocess_image(image, method="bilateral"):
-    """图像预处理：滤波去噪，提升角点检测精度
-
-    Args:
-        image: BGR图像
-        method: 滤波方法
-            - "bilateral": 双边滤波（推荐，去噪+保留边缘）
-            - "gaussian": 高斯滤波（快速，但模糊边缘）
-            - "median": 中值滤波（去椒盐噪声）
-            - "none": 不滤波
-    Returns:
-        滤波后的图像
-    """
-    return _preprocess_image(image, method=method)
-
-def detect_tag(image, detector=None, config=None):
-    """检测AprilTag，返回角点和ID
-
-    Args:
-        image: BGR图像
-        detector: ArUco检测器实例（可选，避免重复创建）
-        config: 配置对象
-    Returns:
-        corners, ids
-    """
-    return _detect_tag(image, detector=detector, config=config)
-
-    # 预处理
-    preprocess_method = config.detection.preprocess
-    filtered = preprocess_image(image, method=preprocess_method)
-
-    # 检测
-    corners, ids, rejected = detector.detectMarkers(
-        cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY))
-    return corners, ids
-
-
-def compute_reprojection_error(corners, rvec, tvec, K, tag_size, dist_coeffs=None):
-    """计算PnP重投影误差
-
-    Args:
-        corners: 检测到的角点
-        rvec: 旋转向量
-        tvec: 平移向量
-        K: 相机内参
-        tag_size: 标签尺寸
-        dist_coeffs: 畸变系数列表或 None
-    Returns:
-        mean_error: 平均重投影误差（像素）
-        projected_corners: 投影后的角点
-    """
-    return _compute_reprojection_error(
-        corners, rvec, tvec, K, tag_size, dist_coeffs=dist_coeffs)
 
 def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None):
     """用重投影迭代优化角点
@@ -156,14 +88,15 @@ def process_image(image_path, config=None, verbose=False):
     if img is None:
         return None
 
-    # 加载 camera profile（如有），替换内参 K 和畸变系数
+    # 加载 camera profile（如有），去畸变 + 替换内参 K
     dist_coeffs = None
     if config.camera_profile:
         from camera_profile import CameraProfile
+        from vision.camera import UndistortCache
         profile = CameraProfile.load(config.camera_profile)
         h, w = img.shape[:2]
-        K = profile.get_scaled_K(w, h)
-        dist_coeffs = profile.dist_coeffs
+        undistorter = UndistortCache(alpha=1.0)
+        img, K = undistorter.apply(img, profile.get_scaled_K(w, h), profile.dist_coeffs)
     else:
         K = config.camera.K
 

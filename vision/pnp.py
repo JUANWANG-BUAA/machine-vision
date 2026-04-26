@@ -7,6 +7,7 @@ from vision.geometry import (
     dist_coeffs_array,
     quat_align,
     quat_angle_deg,
+    quat_lerp,
     quat_normalize,
     tag_object_points,
 )
@@ -205,4 +206,35 @@ def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
     res["jump_rot_deg"] = 0.0
     res["jump_trans_m"] = 0.0
     return res
+
+
+class PoseSmoother:
+    """Exponential moving average for quaternion (SLERP) and translation."""
+
+    def __init__(self, alpha: float):
+        self.alpha = alpha
+        self.quat = None
+        self.tvec = None
+
+    def update(self, quat, tvec):
+        quat = quat_normalize(np.array(quat, dtype=np.float64).reshape(4))
+        tvec = np.array(tvec, dtype=np.float64).reshape(3, 1)
+        if self.quat is None:
+            self.quat = quat
+            self.tvec = tvec
+        else:
+            a = self.alpha
+            self.quat = quat_lerp(self.quat, quat, a)
+            self.tvec = a * tvec + (1.0 - a) * self.tvec
+        return self.quat.copy(), self.tvec.copy()
+
+    def reset(self):
+        self.quat = None
+        self.tvec = None
+
+    @property
+    def previous_pose(self):
+        if self.quat is None or self.tvec is None:
+            return None
+        return self.quat, self.tvec
 
