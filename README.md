@@ -2,7 +2,7 @@
 
 合成数据驱动的 AprilTag 测距 / 6DOF 位姿估计算法开发试验台。用仿真器生成带精确真值的图像，在可控条件下评估任意算法；也支持真实相机标定后的测距评估。
 
-PnP 测距在真实照片上可达 R²=0.9999、回归校正后 RMSE 3–5mm。
+PnP 测距在真实照片上可达 R²=0.9999、回归校正后 RMSE 1–2mm。树莓派4 1080p 实测 30 FPS（优化后）。
 
 ---
 
@@ -122,16 +122,18 @@ PnP 测距在真实照片上可达 R²=0.9999、回归校正后 RMSE 3–5mm。
 | `pipeline_config.json` | **唯一配置文件**。所有参数在此修改：相机内参、标签尺寸、检测方法、退化管线、数据集扫描范围、算法开关等。不碰这个文件就不会改变任何行为。 | 被 `config.py` 读取 |
 | `config.py` | 配置管理模块。提供 `Config` 类（类型安全的配置访问）、`get_config()`（全局缓存单例）、`reload_config()`（强制重新加载）。`get_config()` 被几乎所有脚本调用，第一次调用后缓存在内存中。同时导出 `K`、`IMAGE_W`、`IMAGE_H`、`TAG_SIZE`、`TAG_FAMILY` 等旧式全局变量以保持向后兼容。 | `from config import get_config` |
 | `camera_profile.py` | `CameraProfile` 数据类。存储标定后的相机内参（K 矩阵 3×3）、畸变系数列表 `dist_coeffs`、标定时的图像分辨率、重投影误差。关键方法 `get_scaled_K(w, h)`：将原始标定分辨率的内参按比例缩放到任意目标分辨率。JSON 格式的 `save()` / `load()`，不依赖 cv2。**这就是标定文件和所有脚本之间的桥梁**。 | `from camera_profile import CameraProfile` |
-| `measure.py` | **算法注册表**。定义 `METHODS` 字典、`register(name, fn, gt)` 函数。内置 3 个算法：`pixel_ratio`（Z = f×S/w_avg）、`pixel_ratio_corrected`（几何平均补偿）、`pnp`（solvePnP）。当 `__main__` 时是单图测试工具：加载一张图 → 检测 AprilTag → 运行所有注册算法 → 打印结果对比 GT。`--profile` 参数可加载真实相机标定。 | `python measure.py --image <图>` |
+| `measure.py` | **算法注册表**。定义 `METHODS` 字典、`register(name, fn, gt)` 函数。内置 4 个算法：`pixel_ratio`（Z = f×S/w_avg）、`pixel_ratio_corrected`（几何平均补偿）、`pnp`（solvePnP，支持 IPPE_SQUARE / HOMOGRAPHY）、`homography`（DLT + Faugeras 单应分解，手写纯 NumPy）。当 `__main__` 时是单图测试工具：加载一张图 → 检测 AprilTag → 运行所有注册算法 → 打印结果对比 GT。`--profile` 参数可加载真实相机标定。 | `python measure.py --image <图>` |
 | `dataset_gen.py` | 数据集生成器。从 `pipeline_config.json` 的 `dataset.sweeps` 读取扫描参数，循环调用 `sim.simulator.simulate()` 渲染 → `sim.noise.degrade()` 退化 → 保存 PNG + JSON。支持 `--no-degrade`、`--seed`、`--output-dir` 覆盖配置。输出 `sample_list.json`（所有样本名列表）。 | `python dataset_gen.py` |
 | `detect_and_measure.py` | 批量检测 + 测距。核心函数 `process_image(image_path)` 被 `eval_real_distance.py`、`eval_6dof.py`、`visualize.py` 复用。双模式：仿真模式从 `sample_list.json` 读样本列表；真实相机模式扫描目录中所有图片文件。CLI 支持 `--demo`（跑数据集前先单图测试）、`--preprocess`、`--refine` 覆盖配置。内部先检查 `camera_profile`：有则加载标定去畸变后检测，无则直接用配置内嵌 K。 | `python detect_and_measure.py` |
 | `eval.py` | 仿真数据评估。读取 `results.json` + 数据集 GT JSON → 逐算法计算 mean/max/RMSE 相对误差 → 终端打印 + 自动保存报告 JSON。还做 Scale Band 分层（按标签像素大小分组）和 6DOF 位姿误差评估（旋转角度误差 + 欧拉角分量误差）。报告自动命名 `report_TIMESTAMP.json`。 | `python eval.py` |
 | `visualize.py` | 调试可视化。取检测结果，在原图上叠加角点标注、边长数值、PnP 坐标轴（RGB=X/Y/Z）、GT 信息。输出到 `data/debug/` 目录。**当某张图测不准时就看这个**。 | `python visualize.py` |
 | `live_pose.py` | 实时 6DOF 位姿预览。打开摄像头 → 检测 AprilTag → IPPE_SQUARE PnP 解算 → 四元数 SLERP 平滑 + temporal hold 抗跳变 → 叠加 3D 坐标轴和位姿信息。默认 1080p，默认使用 `cam_1920x1080.json` 标定文件。按键：`s` 保存帧，`q` 退出。 | `python live_pose.py --camera 1 --profile <标定文件>` |
-| `live_measure.py` | 实时 PnP 测距。打开摄像头 → 去畸变 → 检测 → PnP 求距离 → 可选回归校正。自动加载 `data/results/real_distance/linear_regression.json`（由 `eval_real_distance.py` 生成），用 `corrected = (measured - intercept) / slope` 校正系统偏差。`--regression none` 关闭校正。`--raw-detect` 跳过畸变校正直接在原始帧上检测。按键：`s` 保存帧，`q` 退出。 | `python live_measure.py --camera 1 --profile <标定文件>` |
+| `live_measure.py` | 实时 PnP 测距。**双模式**：(1) GUI 模式 — `cv2.imshow` 实时画面 + 叠加文字，`s` 保存帧 / `q` 退出。(2) **Headless 模式** (`--headless`) — 纯终端输出，stdin 单字符命令（数字+回车设距离 / `s` 保存 / `q` 退出），适合树莓派无屏幕/SSH 场景。`--collect 0.50` 进入数据集采集模式，保存文件自动按 `dXXX_NNN.jpg` 命名。自动加载回归校正、ROI 检测、`--raw-detect` 跳过去畸变。 | `python live_measure.py --headless --camera 0 --raw-detect --collect 0.50` |
 | `measure_on_plane.py` | 交互式共面测量。检测到 AprilTag 后，用鼠标在画面点击两个点 → 反投影到标签平面（Z=0）→ 计算 3D 欧几里得距离。用于测量标签平面上的任意两点实际距离。 | `python measure_on_plane.py --camera 1 --profile <标定文件>` |
 | `eval_real_distance.py` | 真实照片距离评估。从文件名解析真值距离（`d050_001.jpg` = 0.50m），或用 `--labels CSV` 文件指定。运行 `process_image()` → 逐距离档位统计误差 → 对各方法做线性回归（y = slope·x + intercept）→ 输出 `summary.csv`、`linear_fit.csv`、`linear_regression.json`。`--profile` **必需**。 | `python eval_real_distance.py --profile <标定文件>` |
 | `eval_6dof.py` | 真实照片 6DOF 位姿评估。对正面朝向照片做 PnP 位姿估计，计算平移向量分量 (tx, ty, tz) 和欧拉角，与"正面朝向"的理论值比较，做线性回归。输出 CSV 到 `data/results/real_distance/`。`--profile` **必需**。 | `python eval_6dof.py --profile <标定文件>` |
+| `snap_measure.py` | **一键拍照测距**。打开摄像头 → 预热 N 帧 → 拍一张 → 检测 → PnP 测距 → 终端输出距离/tvec/rvec。`--save shot.jpg` 同时保存照片。适合快速验证标定和算法精度。 | `python snap_measure.py --camera 0 --raw-detect` |
+| `multi_tag_pose.py` | **多 Tag 6DOF 位姿终测**。Headless 实时显示所有检测到的 AprilTag 的完整 6DOF：距离、tvec (x,y,z)、欧拉角 (roll/pitch/yaw)、重投影误差。多 tag 时自动降级为全帧搜索。 | `python multi_tag_pose.py --camera 0 --raw-detect` |
 | `_writer.py` | 微型工具：从 stdin 读取全部内容写入指定文件。等价于 `cat > file`，但跨平台。用法：`python -c "..." \| python _writer.py output.txt`。 | 不直接使用 |
 
 ### Python 包
@@ -161,18 +163,19 @@ PnP 测距在真实照片上可达 R²=0.9999、回归校正后 RMSE 3–5mm。
 |------|---------|------|
 | `vision/__init__.py` | — | 包声明。docstring: `"Shared helpers for the AprilTag monocular vision scripts."` |
 | `vision/detector.py` | `register_detector(name, create_fn, detect_fn)` | 注册新检测器到 `DETECTORS` 注册表。所有检测器必须返回 `(corners, ids)`，格式与 ArUco 输出一致。 |
-| | `create_detector(config)` | 根据 `config.detection.type` 创建并返回检测器实例。 |
-| | `detect_tag(image, detector, config)` | 预处理 → 灰度转换 → 调用已注册检测器，返回 `(corners, ids)`。 |
-| | `preprocess_image(image, method)` | 图像预处理滤波。`"bilateral"`（默认，保边去噪）、`"gaussian"`（快速模糊）、`"median"`（去椒盐）、`"none"`（不滤波）。 |
+| | `create_detector(config)` | 根据 `config.detection.type` 创建并返回检测器实例。支持 `"aruco"`（OpenCV）和 `"apriltag"`（AprilRobotics 纯 C 实现）。 |
+| | `detect_tag(image, detector, config)` | 预处理 → 灰度转换 → 调用已注册检测器。内部集成 **ROI 追踪**：检测成功后追踪标签中心，下一帧只裁 500×500 子图搜索（detection.roi.enabled）。ROI 失败自动回退全帧。 |
+| | `preprocess_image(image, method)` | 图像预处理滤波。`"bilateral"`（保边去噪，RPi4 不推荐）、`"gaussian"`（快速模糊）、`"median"`（去椒盐）、`"none"`（不滤波，**RPi4 推荐**）。 |
 | `vision/geometry.py` | `tag_object_points(tag_size)` | 返回标签四角 3D 坐标（TL→TR→BR→BL），带缓存。 |
 | | `dist_coeffs_array(dist_coeffs)` | 将 `None` 或列表标准化为 numpy array（或 `None`），方便传给 OpenCV。 |
 | | `quat_normalize(q)` | 四元数归一化。范数 < 1e-12 时返回单位四元数。 |
 | | `quat_align(q, reference)` | 如果 q 和 reference 点积为负则翻转 q（保证走短弧）。 |
 | | `quat_angle_deg(q1, q2)` | 两个四元数之间的旋转角度（度）。 |
 | | `quat_lerp(q_prev, q_new, alpha)` | 四元数线性插值（先 align 再 lerp 再 normalize）。 |
-| `vision/pnp.py` | `PNP_FLAGS` | 字符串 → OpenCV PnP flag 常量字典。 |
+| `vision/pnp.py` | `PNP_FLAGS` | 字符串 → OpenCV PnP flag 常量字典。额外支持 `"HOMOGRAPHY"` 标志，走手写单应分解路径。 |
 | | `solve_tag_pnp(corners, K, tag_size, dist_coeffs, flags)` | 标准 PnP 求解，返回项目标准格式 dict。 |
-| | `solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose, flag, max_rot_jump, max_trans_jump)` | IPPE_SQUARE 候选筛选 + temporal hold。返回最多 4 个候选，过滤掉负深度/反向的，按 (跳变拒绝, 重投影误差+时间惩罚) 排序，选最优。跳变过大且上一帧有效则 hold 上一帧位姿。 |
+| | `solve_pose_homography(corners, K, tag_size, dist_coeffs)` | **DLT + Faugeras 单应分解**。针对平面正方形 AprilTag 的闭式解（4 点 → 单应 H → 解析提取 R,t）。RPi4 耗时 < 0.5ms，比 IPPE_SQUARE 快 2–6×。纯 NumPy，零 OpenCV PnP 调用。 |
+| | `solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose, flag, max_rot_jump, max_trans_jump)` | 统一位姿求解入口。`flag="HOMOGRAPHY"` → 手写分解；`flag="IPPE_SQUARE"` → OpenCV IPPE + 候选筛选 + temporal hold；其他 → 回退 ITERATIVE。 |
 | | `compute_reprojection_error(corners, rvec, tvec, K, tag_size, dist_coeffs)` | 计算重投影误差（像素）。 |
 | | `rvec_to_quat(rvec)` / `quat_to_rvec(q)` / `quat_to_euler_deg(q)` | 旋转向量 ↔ 四元数 ↔ 欧拉角的完整转换链。 |
 | `vision/camera.py` | `open_camera(index, width, height)` | 打开摄像头。先尝试 `cv2.CAP_DSHOW`（Windows DirectShow），失败则回退默认后端。 |
@@ -306,8 +309,12 @@ PnP 测距在真实照片上可达 R²=0.9999、回归校正后 RMSE 3–5mm。
 
 ```json
 "detection": {
-    "type": "aruco",                 // 检测器类型（注册表名）
-    "preprocess": "bilateral",       // 预处理滤波方法
+    "type": "aruco",                 // 检测器类型。可选 "aruco" / "apriltag"（纯C，更快）
+    "preprocess": "none",            // 预处理滤波。RPi4 推荐 "none"（ArUco 自适应阈值本身抗噪）
+    "roi": {
+        "enabled": true,             // 是否启用 ROI 追踪（大幅提帧率）
+        "size": 500                  // ROI 窗口边长（像素）。500=500×500 子图
+    },
     "refine_corners": false,         // 是否用重投影迭代优化角点
     "max_refine_iterations": 3,      // 角点优化最大迭代次数
     "refine_threshold": 0.5          // 收敛阈值（像素）。均值重投影误差 < 此值则停止
@@ -316,12 +323,18 @@ PnP 测距在真实照片上可达 R²=0.9999、回归校正后 RMSE 3–5mm。
 
 **type 选项**：
 - `"aruco"`：默认，基于 OpenCV ArUco 检测器
+- `"apriltag"`：基于 AprilRobotics 纯 C 库（`pip install apriltag`），角点顺序自动转换
 - 自定义检测器名（见[添加新检测器](#添加新检测器)）
 
+**roi 选项**（RPi4 核心优化）：
+- `enabled`：开启后，首帧全帧搜索，后续帧只裁 `size×size` 窗口。跟丢自动回退全帧。
+- `size`：窗口大小。500 适合 0.1m 标签 @ 0.3–1.5m 范围。标签移动快可调大到 600–700。
+
 **preprocess 选项**：
-- `"bilateral"`：双边滤波（推荐），去噪同时保留边缘，角点检测最准
+- `"bilateral"`：双边滤波（保边去噪，1080p 耗时 ~60ms，RPi4 不要用）
 - `"gaussian"`：高斯滤波，更快但会模糊角点边缘
 - `"median"`：中值滤波，去椒盐噪声，但对平滑噪声效果不如 bilateral
+- `"none"`：**不滤波（RPi4 / 树莓派推荐）**。ArUco 内部自适应阈值已有抗噪能力
 - `"none"`：不滤波，在干净合成图上可能效果最好
 
 **refine_corners 工作方式**：先用 PnP 求出位姿 → 重投影 3D 角点到图像 → 取检测角点和投影角点的加权平均（α=0.5）作为新角点 → 迭代直到收敛。可以提升大角度下的角点精度，但增加计算量。
@@ -775,6 +788,56 @@ python live_measure.py --camera 1 --profile camera_profiles/cam_1920x1080.json
 # 无校正
 python live_measure.py --camera 1 --profile cam_1920x1080.json --regression none
 ```
+
+---
+
+## 树莓派 Headless 部署与 FPS 优化
+
+树莓派 4 无屏幕/SSH 场景下，推荐配置和操作流程。
+
+### 一键启动
+
+```bash
+# 纯测距
+python live_measure.py --headless --camera 0 --raw-detect --profile camera_profiles/cam_1920x1080.json
+
+# 数据集采集
+python live_measure.py --headless --camera 0 --raw-detect --collect 0.50 --save-dir data/real_distance
+
+# 一键拍照
+python snap_measure.py --camera 0 --raw-detect --profile camera_profiles/cam_1920x1080.json
+```
+
+Headless 模式命令（直接键入，无需回车确认）：
+
+| 按键 | 作用 |
+|------|------|
+| `s` / 回车 | 保存当前帧 |
+| 数字 `.` + 回车 | 更新标签真值距离 |
+| `q` | 退出 |
+
+### FPS 优化实录
+
+起点 4.7 FPS（bilateral + 全图 remap + 全帧 ArUco + ITERATIVE PnP）→ 终点 30 FPS（6.4× 提升），全部通过 `pipeline_config.json` 配置，不用改源码。
+
+| 序号 | 优化项 | 配置 | 效果 |
+|------|--------|------|------|
+| 1 | 关双边滤波 | `detection.preprocess = "none"` | 4.7 → 12 FPS |
+| 2 | ROI 裁剪检测 | `detection.roi.enabled = true, size = 500` | 12 → 15 FPS |
+| 3 | 跳过去畸变 remap | CLI `--raw-detect` | 15 → 30 FPS |
+| 4 | PnP 换 IPPE_SQUARE | `algorithms.pnp.flags = "IPPE_SQUARE"` | 精度不变，PnP 从 10ms → 2ms |
+| 5 | 手写单应分解 | `algorithms.pnp.flags = "HOMOGRAPHY"` | PnP < 0.5ms（瓶颈已在检测） |
+| 6 | 换 apriltag 检测器 | `detection.type = "apriltag"` | 纯 C 实现（实测未超 ArUco） |
+
+详细原理见 `docs/fps-optimization-log.md`。
+
+### 多 Tag 6DOF
+
+```bash
+python multi_tag_pose.py --camera 0 --raw-detect --profile camera_profiles/cam_1920x1080.json
+```
+
+终端实时显示每个 Tag 的距离、tvec (x,y,z)、欧拉角 (roll/pitch/yaw)、重投影误差。多 tag 时自动禁用 ROI。
 
 ---
 
