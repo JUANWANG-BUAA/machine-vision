@@ -9,6 +9,12 @@ AprilTag monocular vision simulation and distance measurement system. Generates 
 ## Commands
 
 ```bash
+# One-command full pipeline (generate → detect → eval → visualize)
+python run_pipeline.py
+python run_pipeline.py --config my_config.json
+python run_pipeline.py --no-degrade --seed 123
+python run_pipeline.py --steps gen detect       # run only specific steps
+
 # Generate test images (5 cases) → data/images/
 python -m sim.simulator
 python -m sim.simulator --seed 123              # override random seed
@@ -21,7 +27,7 @@ python dataset_gen.py --seed 123               # override random seed
 
 # Quick-test a single image (all algorithms, during development)
 python measure.py --image data/images/test_000.png
-python measure.py --image path/to/real_photo.jpg --camera-profile camera_profiles/my_cam.json
+python measure.py --image path/to/real_photo.jpg --profile camera_profiles/my_cam.json
 
 # Run detection and distance measurement → data/results/results.json
 python detect_and_measure.py
@@ -89,6 +95,11 @@ Use concise imperative commit subjects (e.g., `Add PnP solver configuration`). I
 **Single source of truth**: `pipeline_config.json`. All modules read from `config.py` which loads this file. Every parameter is configurable — no hardcoded values.
 
 Every script supports `--config <path>` to use a custom config file. Some scripts support additional CLI overrides (e.g., `--no-degrade`, `--preprocess`, `--refine`).
+
+**CLI parameter conventions:**
+- `--output-dir` for directory outputs, `--output` for file outputs
+- `--profile` for camera calibration JSON (consistent across all scripts)
+- `--config` for custom pipeline config path
 
 | Config section | Controls |
 |---|---|
@@ -189,18 +200,19 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 | `pipeline_config.json` | Central config file. Edit this to change any parameter without touching code. |
 | `sim/simulator.py` | Core engine. `simulate(x,y,z,yaw,pitch,roll)` renders tag + JSON annotation. |
 | `sim/noise.py` | Camera degradation pipeline: lens distortion → defocus blur → sensor noise → brightness jitter → JPEG compression. All params from config. |
+| `run_pipeline.py` | One-command pipeline: generate → detect → eval → visualize. Supports `--config`, `--no-degrade`, `--seed`, `--steps`. |
 | `dataset_gen.py` | Generates parametric sweeps from config. Supports `--config`, `--no-degrade`, `--output-dir`. |
 | `detect_and_measure.py` | Detection (aruco) + iterates registered algorithms from `measure.py`. Supports `--config`, `--dataset`, `--output`, `--preprocess`, `--refine`, `--demo`. |
 | `measure.py` | **Algorithm registry.** Interface: `fn(corners, K, tag_size, dist_coeffs=None) -> {"distance_m", "rvec", "tvec"}`. Extra keys in return dict flow through to `results.json`. Built-in: `pixel_ratio` (gt=depth), `pixel_ratio_corrected` (gt=depth), `pnp` (gt=eucl). |
 | `eval.py` | Auto-discovers `distance_*` keys, evaluates against GT from registry. Supports `--config`, `--results`, `--dataset`, `--output`. Default report: `data/results/report_TIMESTAMP.json`. |
-| `visualize.py` | Debug visualization: corners, edge lengths, PnP axes, GT overlay. Supports `--config`, `--dataset`, `--output`, `--max-images`. |
+| `visualize.py` | Debug visualization: corners, edge lengths, PnP axes, GT overlay. Supports `--config`, `--dataset`, `--output-dir`, `--max-images`. |
 | `camera_profile.py` | CameraProfile dataclass — K, dist_coeffs, JSON save/load. `get_scaled_K(w, h)` returns K scaled to arbitrary resolution, so calibration works even when the camera runs at a different resolution than it was calibrated at. No cv2 dependency. |
 | `calib/calibrate.py` | Checkerboard camera calibration → camera profile JSON. Run: `python -m calib.calibrate`. |
 | `calib/capture.py` | Interactive checkerboard capture with live quality checks (blur, coverage, brightness, margin). Saves to `data/calib/`. Run: `python -m calib.capture`. |
 | `calib/undistort.py` | Side-by-side original/undistorted images; reprojection error metrics. Outputs CSV + JSON to `data/undistort_compare/`. Run: `python -m calib.undistort`. |
 | `live_pose.py` | Real-time camera feed pose preview. Uses IPPE_SQUARE solver, temporal pose smoothing (quaternion SLERP), configurable anti-jump filtering. |
-| `eval_real_distance.py` | Evaluates real-world distance accuracy. Parses GT distance from filenames (`d050`=0.50m) or `--labels` CSV. Outputs per-method summary + linear fit. |
-| `eval_6dof.py` | Real-photo 6DOF pose evaluation: PnP tvec + Euler angles relative to front-facing, with linear regression and CSV output. |
+| `eval_real_distance.py` | Evaluates real-world distance accuracy. Parses GT distance from filenames (`d050`=0.50m) or `--labels` CSV. Outputs CSV + matplotlib plots. Use `--no-plot` to skip plots. |
+| `eval_6dof.py` | Real-photo 6DOF pose evaluation: PnP tvec + Euler angles relative to front-facing, with linear regression, CSV output, and matplotlib plots. Use `--no-plot` to skip plots. |
 | `live_measure.py` | Real-time PnP distance with optional regression correction. Undistorts each frame before detection (or `--raw-detect`). |
 | `measure_on_plane.py` | Interactive coplanar measurement. Click two points on the camera feed → 3D distance on the AprilTag plane. |
 | `_writer.py` | Utility: reads stdin and writes to a file (`python -c "..." | python _writer.py output.txt`). |
@@ -254,7 +266,7 @@ data/
   results/          # detect_and_measure.py + eval.py output
     results.json        # detection + measurement results
     report_*.json       # eval.py auto-generated evaluation reports
-    real_distance/      # eval_real_distance.py + eval_6dof.py outputs (CSV, regression plots)
+    real_distance/      # eval_real_distance.py + eval_6dof.py outputs (CSV, regression JSON, PNG plots)
   debug/            # visualize.py output (annotated PNGs + intermediates.json)
   calib/            # Checkerboard calibration images (from capture_calib.py)
   undistort_compare/ # compare_undistort.py side-by-side visuals + metrics
