@@ -13,12 +13,14 @@ Alternatively pass --labels CSV with columns:
 import argparse
 import csv
 import glob
+import json
 import math
 import os
 import re
 import statistics
 import sys
 from collections import defaultdict
+from datetime import datetime
 
 from config import get_config
 from detect_and_measure import process_image
@@ -96,13 +98,13 @@ def summarize(rows, method):
         std_m = statistics.pstdev(vals) if len(vals) > 1 else 0.0
         summary.append({
             "method": method,
-            "true_m": true_m,
+            "true_m": round(true_m, 4),
             "count": len(vals),
-            "mean_m": mean_m,
-            "error_m": err_m,
-            "abs_error_m": abs_err_m,
-            "rel_error_pct": rel_err_pct,
-            "std_m": std_m,
+            "mean_m": round(mean_m, 4),
+            "error_m": round(err_m, 4),
+            "abs_error_m": round(abs_err_m, 4),
+            "rel_error_pct": round(rel_err_pct, 2),
+            "std_m": round(std_m, 4),
         })
     return summary
 
@@ -140,10 +142,10 @@ def fit_linear(rows, method):
     return {
         "method": method,
         "count": len(pairs),
-        "slope": slope,
-        "intercept_m": intercept,
-        "rmse_m": rmse,
-        "r2": r2,
+        "slope": round(slope, 4),
+        "intercept_m": round(intercept, 4),
+        "rmse_m": round(rmse, 4),
+        "r2": round(r2, 4),
     }
 
 
@@ -153,6 +155,84 @@ def write_csv(path, rows, fieldnames):
         writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
+
+
+def save_plots(rows, fit_rows, out_dir):
+    """Generate evaluation plots and save to out_dir."""
+    try:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        import numpy as np
+    except ImportError:
+        print("  [INFO] matplotlib not installed, skipping plots.")
+        return
+
+    detected = [r for r in rows if r.get("detected") and r.get("distance_pnp") is not None]
+    if len(detected) < 2:
+        return
+
+    true_vals = np.array([r["true_m"] for r in detected])
+    pnp_vals = np.array([r["distance_pnp"] for r in detected])
+
+    pnp_fit = next((f for f in fit_rows if f["method"] == "pnp"), None)
+    slope = pnp_fit["slope"] if pnp_fit else 1.0
+    intercept = pnp_fit["intercept_m"] if pnp_fit else 0.0
+    corrected_vals = (pnp_vals - intercept) / slope
+
+    fig, axes = plt.subplots(1, 3, figsize=(15, 5))
+
+    # Plot 1: Measured vs True (scatter)
+    ax = axes[0]
+    ax.scatter(true_vals, pnp_vals, c="#3498db", s=60, alpha=0.8, label="PnP raw", zorder=3)
+    ax.scatter(true_vals, corrected_vals, c="#e74c3c", s=60, alpha=0.8, label="Corrected", zorder=3)
+    lims = [min(true_vals.min(), pnp_vals.min(), corrected_vals.min()) * 0.9,
+            max(true_vals.max(), pnp_vals.max(), corrected_vals.max()) * 1.1]
+    ax.plot(lims, lims, "k--", alpha=0.4, label="y=x")
+    ax.set_xlabel("True distance (m)")
+    ax.set_ylabel("Measured distance (m)")
+    ax.set_title("Measured vs True")
+    ax.legend()
+    ax.grid(True, alpha=0.3)
+
+    # Plot 2: Error bar chart per distance
+    ax = axes[1]
+    groups = defaultdict(list)
+    for r in detected:
+        raw = r["distance_pnp"]
+        corrected = (raw - intercept) / slope
+        groups[r["true_m"]].append(corrected - r["true_m"])
+    distances = sorted(groups.keys())
+    mean_errs = [statistics.mean(groups[d]) * 1000 for d in distances]  # mm
+    std_errs = [statistics.pstdev(groups[d]) * 1000 if len(groups[d]) > 1 else 0 for d in distances]
+    x_pos = np.arange(len(distances))
+    ax.bar(x_pos, mean_errs, yerr=std_errs, capsize=4, color="#2ecc71", alpha=0.8, edgecolor="#27ae60")
+    ax.axhline(y=0, color="k", linewidth=0.5)
+    ax.set_xticks(x_pos)
+    ax.set_xticklabels([f"{d:.2f}" for d in distances])
+    ax.set_xlabel("True distance (m)")
+    ax.set_ylabel("Error (mm)")
+    ax.set_title("Corrected Error by Distance")
+    ax.grid(True, alpha=0.3, axis="y")
+
+    # Plot 3: Residuals
+    ax = axes[2]
+    residuals = corrected_vals - true_vals
+    ax.scatter(true_vals, residuals * 1000, c="#9b59b6", s=60, alpha=0.8, zorder=3)
+    ax.axhline(y=0, color="k", linewidth=0.5)
+    ax.set_xlabel("True distance (m)")
+    ax.set_ylabel("Residual (mm)")
+    ax.set_title("Residuals (Corrected - True)")
+    ax.grid(True, alpha=0.3)
+
+    fig.suptitle("AprilTag Distance Evaluation", fontsize=14, fontweight="bold")
+    plt.tight_layout()
+
+    plot_path = os.path.join(out_dir, "evaluation_plot.png")
+    os.makedirs(out_dir, exist_ok=True)
+    fig.savefig(plot_path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"  Plot saved: {plot_path}")
 
 
 def main():
@@ -168,9 +248,12 @@ def main():
     parser.add_argument("--config", default=None, help="Pipeline config path.")
     parser.add_argument("--labels", default=None,
                         help="Optional CSV with image,distance_m columns.")
-    parser.add_argument("--out-dir", default="data/results/real_distance",
+    parser.add_argument("--output-dir", default="data/results/real_distance",
                         help="Directory for CSV outputs.")
     parser.add_argument("--verbose", action="store_true", help="Print per-image details.")
+    parser.add_argument("--no-plot", action="store_true", help="Skip plot generation.")
+    parser.add_argument("-n", "--max-per-distance", type=int, default=0,
+                        help="Only evaluate N photos per distance (0 = all).")
     args = parser.parse_args()
 
     config = get_config(args.config)
@@ -180,6 +263,18 @@ def main():
     images = collect_images(args.images)
     if not images:
         raise SystemExit("[ERROR] No images found.")
+
+    # Limit photos per distance
+    if args.max_per_distance > 0:
+        by_dist = defaultdict(list)
+        for p in images:
+            d = parse_distance_from_name(p)
+            if d is not None:
+                by_dist[d].append(p)
+        limited = []
+        for d in sorted(by_dist):
+            limited.extend(sorted(by_dist[d])[:args.max_per_distance])
+        images = limited
 
     rows = []
     skipped = []
@@ -195,29 +290,29 @@ def main():
         result = process_image(image_path, config=config, verbose=False)
         if not result or not result.get("detected"):
             skipped.append((image_path, "tag not detected"))
-            row = {"image": image_path, "true_m": true_m, "detected": False}
+            row = {"image": image_path, "true_m": round(true_m, 4), "detected": False}
             rows.append(row)
             continue
 
         row = {
             "image": image_path,
-            "true_m": true_m,
+            "true_m": round(true_m, 4),
             "detected": True,
             "tag_id": result.get("tag_id"),
-            "reprojection_error": result.get("reprojection_error"),
+            "reprojection_error": round(result.get("reprojection_error", 0), 3),
         }
         for name in config.algorithms.get_enabled():
             row[f"distance_{name}"] = result.get(f"distance_{name}")
             measured = row[f"distance_{name}"]
             if measured is not None:
-                row[f"error_{name}_m"] = measured - true_m
-                row[f"rel_error_{name}_pct"] = abs(measured - true_m) / true_m * 100.0
+                row[f"error_{name}_m"] = round(measured - true_m, 4)
+                row[f"rel_error_{name}_pct"] = round(abs(measured - true_m) / true_m * 100.0, 2)
         rows.append(row)
 
         if args.verbose:
             pnp = row.get("distance_pnp")
             pnp_text = f"{pnp:.4f} m" if pnp is not None else "FAILED"
-            print(f"{os.path.basename(image_path):24s} true={true_m:.3f} m  pnp={pnp_text}")
+            print(f"  {os.path.basename(image_path):24s} true={true_m:.3f} m  pnp={pnp_text}")
 
     methods = config.algorithms.get_enabled()
     summary_rows = []
@@ -239,44 +334,79 @@ def main():
     ]
     fit_fields = ["method", "count", "slope", "intercept_m", "rmse_m", "r2"]
 
-    detail_path = os.path.join(args.out_dir, "details.csv")
-    summary_path = os.path.join(args.out_dir, "summary.csv")
-    fit_path = os.path.join(args.out_dir, "linear_fit.csv")
+    detail_path = os.path.join(args.output_dir, "details.csv")
+    summary_path = os.path.join(args.output_dir, "summary.csv")
+    fit_path = os.path.join(args.output_dir, "linear_fit.csv")
     write_csv(detail_path, rows, detail_fields)
     write_csv(summary_path, summary_rows, summary_fields)
     write_csv(fit_path, fit_rows, fit_fields)
 
-    print("\nReal distance evaluation")
-    print(f"  images    : {len(images)}")
-    print(f"  evaluated : {len([r for r in rows if r.get('detected')])}")
-    print(f"  skipped   : {len(skipped)}")
-    print(f"  details   : {detail_path}")
-    print(f"  summary   : {summary_path}\n")
-    print(f"  fit       : {fit_path}\n")
+    # ── PnP regression for correction ──────────────────────
+    pnp_fit = next((f for f in fit_rows if f["method"] == "pnp"), None)
+    slope = pnp_fit["slope"] if pnp_fit else 1.0
+    intercept = pnp_fit["intercept_m"] if pnp_fit else 0.0
 
-    if summary_rows:
-        print("Summary:")
-        print("  method                 true_m   n   mean_m   err_m   rel_err   std_m")
-        for row in summary_rows:
-            print(f"  {row['method']:<20s} {row['true_m']:>6.3f}"
-                  f" {row['count']:>3d} {row['mean_m']:>8.4f}"
-                  f" {row['error_m']:>7.4f} {row['rel_error_pct']:>7.2f}%"
-                  f" {row['std_m']:>7.4f}")
+    # ── Per-distance summary with corrected values ──────────
+    detected = [r for r in rows if r.get("detected")]
+    by_dist = defaultdict(list)
+    for r in detected:
+        raw = r.get("distance_pnp")
+        if raw is not None:
+            corrected = (raw - intercept) / slope
+            by_dist[r["true_m"]].append((raw, corrected))
 
-    if fit_rows:
-        print("\nLinear fit: measured = slope * true + intercept")
-        print("  method                 n    slope  intercept_m   rmse_m      r2")
-        for row in fit_rows:
-            print(f"  {row['method']:<20s} {row['count']:>3d}"
-                  f" {row['slope']:>8.4f} {row['intercept_m']:>11.4f}"
-                  f" {row['rmse_m']:>8.4f} {row['r2']:>7.4f}")
+    n_total = len(images)
+    n_ok = sum(len(v) for v in by_dist.values())
+
+    print(f"\n{'='*60}")
+    print(f"  {n_ok}/{n_total} photos evaluated  (profile: {args.profile})")
+    print(f"{'='*60}")
+    print(f"  {'True':>8s}  {'PnP raw':>10s}  {'Corrected':>10s}  {'Error':>7s}")
+    print(f"  {'-'*42}")
+
+    all_corrected_errs = []
+    for true_m in sorted(by_dist):
+        raw_vals, corr_vals = zip(*by_dist[true_m])
+        raw_avg = statistics.mean(raw_vals)
+        corr_avg = statistics.mean(corr_vals)
+        err_mm = abs(corr_avg - true_m) * 1000
+        all_corrected_errs.append(err_mm)
+        print(f"  {true_m:>6.3f}m  {raw_avg:>10.4f}m  {corr_avg:>10.4f}m  {err_mm:>5.1f}mm")
+
+    print(f"  {'-'*42}")
+    rmse_mm = math.sqrt(statistics.mean([e**2 for e in all_corrected_errs])) if all_corrected_errs else 0
+
+    if pnp_fit:
+        print(f"\n  Correction:  corrected = (raw - {intercept:.4f}) / {slope:.4f}")
+        print(f"  RMSE:  {rmse_mm:.1f}mm  (R2={pnp_fit['r2']:.4f})")
+    else:
+        print(f"\n  RMSE:  {rmse_mm:.1f}mm")
+
+    # ── Save regression JSON ──────────────────────────────────
+    if pnp_fit:
+        reg_path = os.path.join(args.output_dir, "linear_regression.json")
+        reg = {
+            "method": "pnp",
+            "slope": slope,
+            "intercept_m": intercept,
+            "rmse_m": round(rmse_mm / 1000, 4),
+            "r2": pnp_fit["r2"],
+            "n": pnp_fit["count"],
+            "camera_profile": args.profile,
+            "date": datetime.now().strftime("%Y-%m-%d"),
+        }
+        with open(reg_path, "w", encoding="utf-8") as f:
+            json.dump(reg, f, indent=2, ensure_ascii=False)
+        print(f"  Saved: {os.path.basename(reg_path)}, {os.path.basename(detail_path)}, {os.path.basename(summary_path)}")
+
+    # ── Generate plots ────────────────────────────────────────
+    if not args.no_plot:
+        save_plots(rows, fit_rows, args.output_dir)
 
     if skipped:
-        print("\nSkipped:")
-        for path, reason in skipped[:20]:
-            print(f"  {path}: {reason}")
-        if len(skipped) > 20:
-            print(f"  ... {len(skipped) - 20} more")
+        print(f"\n  Skipped: {len(skipped)}")
+        for path, reason in skipped[:5]:
+            print(f"    {os.path.basename(path)}: {reason}")
 
 
 if __name__ == "__main__":
