@@ -1,10 +1,10 @@
 {
   "method": "pnp",
-  "slope": 1.0,
-  "intercept_m": -0.0013,
-  "rmse_m": 0.0028,
+  "slope": 0.9925,
+  "intercept_m": 0.008,
+  "rmse_m": 0.0017,
   "r2": 0.9999,
-  "n": 18,
+  "n": 26,
   "camera_profile": "camera_profiles/cam_1920x1080.json",
   "date": "2026-04-26"
 }
