@@ -14,8 +14,8 @@ import json
 import argparse
 import numpy as np
 import cv2
-from simulator import simulate, make_tag_image
-from image_noise import degrade
+from sim.simulator import simulate, make_tag_image
+from sim.noise import degrade
 from config import get_config
 
 
