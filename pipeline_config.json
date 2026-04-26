@@ -42,11 +42,7 @@
         "pnp": {
             "enabled": true,
             "gt_type": "eucl",
-            "flags": "HOMOGRAPHY"
-        },
-        "homography": {
-            "enabled": true,
-            "gt_type": "eucl"
+            "flags": "IPPE_SQUARE"
         }
     },
 

@@ -9,7 +9,10 @@ To add a new detector:
   3. Set detection.type = "xxx" in pipeline_config.json
 """
 
+import re
+
 import cv2
+import numpy as np
 
 from config import get_config
 
@@ -53,7 +56,7 @@ def _roi_crop(image, size):
 
 
 def _update_roi(corners):
-    """Update tracking state from detected corners."""
+    """Update tracking state from detected corners (tracks first tag only)."""
     if corners and len(corners) > 0:
         c = corners[0].reshape(4, 2)
         _roi_state["cx"] = int(c[:, 0].mean())
@@ -112,6 +115,91 @@ def _detect_aruco(image, detector, config):
 
 
 register_detector("aruco", _create_aruco, _detect_aruco)
+
+
+# ── AprilRobotics apriltag (pure C) implementation ───────────
+
+_ARUCO_TO_APRILTAG_FAMILY = {
+    "DICT_APRILTAG_16h5": "tag16h5",
+    "DICT_APRILTAG_25h9": "tag25h9",
+    "DICT_APRILTAG_36h10": "tag36h10",
+    "DICT_APRILTAG_36h11": "tag36h11",
+}
+
+
+def _apriltag_family(aruco_family_name):
+    """Map OpenCV ArUco family name to apriltag family string."""
+    if aruco_family_name in _ARUCO_TO_APRILTAG_FAMILY:
+        return _ARUCO_TO_APRILTAG_FAMILY[aruco_family_name]
+    # Fallback: extract e.g. "36h11" from "DICT_APRILTAG_36h11"
+    m = re.search(r"(\d+h\d+)", aruco_family_name)
+    if m:
+        return "tag" + m.group(1)
+    raise ValueError(f"Cannot map tag family to apriltag: {aruco_family_name}")
+
+
+def _create_apriltag(config):
+    cfg = config or get_config()
+    import apriltag
+    family = _apriltag_family(cfg.tag.family_name)
+    options = apriltag.DetectorOptions(families=family, nthreads=3,
+                                       quad_decimate=1.0, refine_edges=True,
+                                       refine_decode=False, refine_pose=False)
+    return apriltag.Detector(options)
+
+
+def _to_aruco_format(detections):
+    """Convert apriltag Detection objects to ArUco-compatible (corners, ids).
+
+    apriltag corner order: BR → BL → TL → TR  (rotation-invariant, corner 0 = black corner)
+    ArUco/project order:   TL → TR → BR → BL
+    Reindex: [2, 3, 0, 1]
+    """
+    if not detections:
+        return [], None
+    corners_list = []
+    ids_list = []
+    for d in detections:
+        c = d.corners.astype(np.float32)[[2, 3, 0, 1]].reshape(1, 4, 2)
+        corners_list.append(c)
+        ids_list.append(d.tag_id)
+    return corners_list, np.array(ids_list, dtype=np.int32).reshape(-1, 1)
+
+
+def _detect_apriltag(image, detector, config):
+    cfg = config or get_config()
+    detector = detector or _create_apriltag(cfg)
+
+    roi_cfg = getattr(cfg.detection, "roi", {})
+    if roi_cfg.get("enabled", False) and _roi_state["tracking"]:
+        roi, ox, oy = _roi_crop(image, roi_cfg.get("size", 500))
+
+        # apriltag only works on grayscale
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        detections = detector.detect(gray)
+        corners, ids = _to_aruco_format(detections)
+
+        if ids is not None and len(ids) > 0:
+            for c in corners:
+                c[:, :, 0] += ox
+                c[:, :, 1] += oy
+            _update_roi(corners)
+            return corners, ids
+        # ROI miss → fall through to full-frame
+
+    filtered = preprocess_image(image, method=cfg.detection.preprocess)
+    gray = cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
+    detections = detector.detect(gray)
+    corners, ids = _to_aruco_format(detections)
+
+    if ids is not None and len(ids) > 0:
+        _update_roi(corners)
+    else:
+        _reset_roi()
+    return corners, ids
+
+
+register_detector("apriltag", _create_apriltag, _detect_apriltag)
 
 
 # ── Preprocessing (shared by all detectors) ────────────────

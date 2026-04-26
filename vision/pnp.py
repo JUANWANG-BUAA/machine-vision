@@ -103,10 +103,12 @@ def solve_pose_homography(corners, K, tag_size, dist_coeffs=None):
     R, t = _decompose_homography(H, K)
 
     rvec, _ = cv2.Rodrigues(R)
+    q = rvec_to_quat(rvec)
     return {
         "distance_m": float(np.linalg.norm(t)),
         "rvec": rvec.flatten().tolist(),
         "tvec": t.tolist(),
+        "quat": q.tolist(),
     }
 
 
