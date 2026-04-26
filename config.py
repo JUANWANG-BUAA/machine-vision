@@ -94,8 +94,9 @@ class TagConfig:
 class DetectionConfig:
     """检测配置"""
 
-    def __init__(self, preprocess="bilateral", refine_corners=False,
+    def __init__(self, type="aruco", preprocess="bilateral", refine_corners=False,
                  max_refine_iterations=3, refine_threshold=0.5):
+        self.type = type
         self.preprocess = preprocess
         self.refine_corners = bool(refine_corners)
         self.max_refine_iterations = int(max_refine_iterations)
