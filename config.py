@@ -95,12 +95,13 @@ class DetectionConfig:
     """检测配置"""
 
     def __init__(self, type="aruco", preprocess="bilateral", refine_corners=False,
-                 max_refine_iterations=3, refine_threshold=0.5):
+                 max_refine_iterations=3, refine_threshold=0.5, roi=None):
         self.type = type
         self.preprocess = preprocess
         self.refine_corners = bool(refine_corners)
         self.max_refine_iterations = int(max_refine_iterations)
         self.refine_threshold = float(refine_threshold)
+        self.roi = roi or {}
 
 
 class AlgorithmConfig:

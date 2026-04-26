@@ -20,7 +20,11 @@
 
     "detection": {
         "type": "aruco",
-        "preprocess": "bilateral",
+        "preprocess": "none",
+        "roi": {
+            "enabled": true,
+            "size": 500
+        },
         "refine_corners": false,
         "max_refine_iterations": 3,
         "refine_threshold": 0.5
@@ -38,7 +42,11 @@
         "pnp": {
             "enabled": true,
             "gt_type": "eucl",
-            "flags": "ITERATIVE"
+            "flags": "HOMOGRAPHY"
+        },
+        "homography": {
+            "enabled": true,
+            "gt_type": "eucl"
         }
     },
 

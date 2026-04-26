@@ -34,6 +34,37 @@ def register_detector(name, create_fn, detect_fn):
     DETECTORS[name] = {"create": create_fn, "detect": detect_fn}
 
 
+# ── ROI tracking state (module-level, shared across frames) ─
+
+_roi_state = {"tracking": False, "cx": 0, "cy": 0}
+
+
+def _roi_crop(image, size):
+    """Crop a square ROI around last known tag center. Returns (roi, ox, oy)."""
+    margin = size // 2
+    h, w = image.shape[:2]
+    cx = max(0, min(w - 1, int(_roi_state["cx"])))
+    cy = max(0, min(h - 1, int(_roi_state["cy"])))
+    x1 = max(0, cx - margin)
+    y1 = max(0, cy - margin)
+    x2 = min(w, cx + margin)
+    y2 = min(h, cy + margin)
+    return image[y1:y2, x1:x2], x1, y1
+
+
+def _update_roi(corners):
+    """Update tracking state from detected corners."""
+    if corners and len(corners) > 0:
+        c = corners[0].reshape(4, 2)
+        _roi_state["cx"] = int(c[:, 0].mean())
+        _roi_state["cy"] = int(c[:, 1].mean())
+        _roi_state["tracking"] = True
+
+
+def _reset_roi():
+    _roi_state["tracking"] = False
+
+
 # ── ArUco implementation ───────────────────────────────────
 
 def _create_aruco(config):
@@ -51,9 +82,32 @@ def _create_aruco(config):
 def _detect_aruco(image, detector, config):
     cfg = config or get_config()
     detector = detector or _create_aruco(cfg)
+
+    roi_cfg = getattr(cfg.detection, "roi", {})
+    if roi_cfg.get("enabled", False) and _roi_state["tracking"]:
+        roi, ox, oy = _roi_crop(image, roi_cfg.get("size", 500))
+
+        filtered = preprocess_image(roi, method=cfg.detection.preprocess)
+        gray = cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
+        corners, ids, _ = detector.detectMarkers(gray)
+
+        if ids is not None and len(ids) > 0:
+            for c in corners:
+                c[:, :, 0] += ox
+                c[:, :, 1] += oy
+            _update_roi(corners)
+            return corners, ids
+        # ROI miss → fall through to full-frame
+
+    # Full-frame detection
     filtered = preprocess_image(image, method=cfg.detection.preprocess)
     gray = cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
     corners, ids, _ = detector.detectMarkers(gray)
+
+    if ids is not None and len(ids) > 0:
+        _update_roi(corners)
+    else:
+        _reset_roi()
     return corners, ids
 
 

@@ -19,7 +19,7 @@ import math
 import cv2
 import numpy as np
 from config import get_config
-from vision.pnp import PNP_FLAGS, solve_tag_pnp
+from vision.pnp import PNP_FLAGS, solve_pose_homography, solve_tag_pnp
 
 # ── 注册表 ─────────────────────────────────────────────
 # name -> {"fn": callable, "gt": "eucl" | "depth"}
@@ -119,6 +119,7 @@ def _configured_pnp(corners, K, tag_size, dist_coeffs=None):
 register("pixel_ratio", measure_pixel_ratio, gt="depth")
 register("pixel_ratio_corrected", measure_pixel_ratio_corrected, gt="depth")
 register("pnp", _configured_pnp, gt="eucl")
+register("homography", solve_pose_homography, gt="eucl")
 
 
 if __name__ == "__main__":
