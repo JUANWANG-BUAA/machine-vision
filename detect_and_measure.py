@@ -210,6 +210,7 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
     print(sep)
 
     results = {}
+    skipped = []
     for idx, name in enumerate(samples):
         # 尝试常见扩展名
         img_path = os.path.join(dataset_dir, name + ".png")
@@ -218,6 +219,9 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
                 img_path = os.path.join(dataset_dir, name + ext)
                 if os.path.exists(img_path):
                     break
+        if not os.path.exists(img_path):
+            skipped.append(name)
+            continue
         if verbose:
             print(f"\n  [{idx+1}/{len(samples)}] {name}")
         res = process_image(img_path, config=config, verbose=verbose)
@@ -228,6 +232,12 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
     print(f"\n{sep}")
     print(f"  Done: {n_det}/{len(samples)} detected, "
           f"{len(results)-n_det} failed")
+    if skipped:
+        print(f"  Skipped: {len(skipped)} (file not found)")
+        for s in skipped[:5]:
+            print(f"    {s}")
+        if len(skipped) > 5:
+            print(f"    ... and {len(skipped)-5} more")
     print(f"  Saved: {out_path}")
     print(sep)
 

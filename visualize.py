@@ -298,7 +298,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AprilTag 可视化")
     parser.add_argument("--config", default=None, help="配置文件路径")
     parser.add_argument("--dataset", default=None, help="数据集目录")
-    parser.add_argument("--output", default=None, help="输出目录")
+    parser.add_argument("--output-dir", default=None, help="输出目录")
     parser.add_argument("--max-images", type=int, default=None, help="最多处理图片数")
     args = parser.parse_args()
 
@@ -306,4 +306,4 @@ if __name__ == "__main__":
     print("=" * 60)
     print("  VISUALIZE - Detection Intermediate Output")
     print("=" * 60)
-    run(args.dataset, args.output, args.max_images, config)
+    run(args.dataset, args.output_dir, args.max_images, config)

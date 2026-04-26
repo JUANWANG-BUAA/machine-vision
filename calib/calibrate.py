@@ -4,7 +4,7 @@
 从一组棋盘格照片标定出 CameraProfile，保存为 JSON 文件。
 
 用法:
-    python calibrate_camera.py --images data/calib/*.jpg --pattern 9x6 --square 0.025
+    python -m calib.calibrate --images data/calib/*.jpg --pattern 9x6 --square 0.025
 
 输出:
     camera_profiles/<name>.json   # 可被 detect_and_measure.py 加载

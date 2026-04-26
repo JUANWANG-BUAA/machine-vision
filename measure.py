@@ -135,7 +135,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="AprilTag 算法单图测试")
     parser.add_argument("--image", required=True, help="输入图像路径")
     parser.add_argument("--config", default=None, help="配置文件路径")
-    parser.add_argument("--camera-profile", default=None,
+    parser.add_argument("--profile", default=None,
                         help="真实相机标定文件，取代配置内嵌的内参")
     args = parser.parse_args()
 
@@ -149,9 +149,9 @@ if __name__ == "__main__":
 
     # 加载 camera profile（如有）
     dist_coeffs = None
-    if args.camera_profile:
+    if args.profile:
         from camera_profile import CameraProfile
-        profile = CameraProfile.load(args.camera_profile)
+        profile = CameraProfile.load(args.profile)
         h, w = img.shape[:2]
         K = profile.get_scaled_K(w, h)
         dist_coeffs = profile.dist_coeffs
