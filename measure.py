@@ -151,14 +151,14 @@ if __name__ == "__main__":
     # 加载 camera profile（如有）
     dist_coeffs = None
     if args.profile:
-        from camera_profile import CameraProfile
-        profile = CameraProfile.load(args.profile)
+        from vision.camera import CameraSession
+        session = CameraSession.from_profile(args.profile)
         h, w = img.shape[:2]
-        K = profile.get_scaled_K(w, h)
-        dist_coeffs = profile.dist_coeffs
-        print(f"\n  Camera profile: {profile.name} ({profile.image_width}x{profile.image_height})")
+        K = session.profile.get_scaled_K(w, h)
+        dist_coeffs = session.profile.dist_coeffs
+        print(f"\n  Camera profile: {session.name} ({session.profile.image_width}x{session.profile.image_height})")
     else:
-        profile = None
+        session = None
         K = cfg.camera.K
 
     # 检测
@@ -170,7 +170,7 @@ if __name__ == "__main__":
     print(f"\n{'='*60}")
     print(f"  measure.py — 单图测试")
     print(f"  Image: {args.image}")
-    profile_tag = f"  Profile: {profile.name}" if profile else ""
+    profile_tag = f"  Profile: {session.name}" if session else ""
     print(f"  K    : fx={K[0,0]:.0f} fy={K[1,1]:.0f} cx={K[0,2]:.0f} cy={K[1,2]:.0f} {profile_tag}")
     print(f"  Tag  : {cfg.tag.family_name}, size={cfg.tag.size:.3f}m")
     print(f"{'='*60}")
@@ -178,7 +178,7 @@ if __name__ == "__main__":
     # 加载 GT（仅仿真模式有）
     gt_path = os.path.splitext(args.image)[0] + ".json"
     gt_eucl = gt_depth = None
-    if profile is None and os.path.exists(gt_path):
+    if session is None and os.path.exists(gt_path):
         with open(gt_path) as f:
             gt_raw = json.load(f)
         gt_eucl = gt_raw["pose_world"]["distance_euclidean_m"]

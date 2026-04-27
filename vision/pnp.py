@@ -7,10 +7,14 @@ from vision.geometry import (
     dist_coeffs_array,
     quat_align,
     quat_angle_deg,
-    quat_lerp,
+    quat_linear_blend,
     quat_normalize,
     tag_object_points,
 )
+
+# Temporal hold penalty weights for solve_pose_stable()
+TEMPORAL_ROT_WEIGHT = 0.20   # degrees → penalty contribution
+TEMPORAL_TRANS_WEIGHT = 60.0  # meters → penalty contribution
 
 
 PNP_FLAGS = {
@@ -227,7 +231,7 @@ def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
                         trans = float(np.linalg.norm(
                             tvec.reshape(3, 1) - prev_t.reshape(3, 1)))
                         jump_ok = rot <= max_rot_jump and trans <= max_trans_jump
-                        temporal = 0.20 * rot + 60.0 * trans
+                        temporal = TEMPORAL_ROT_WEIGHT * rot + TEMPORAL_TRANS_WEIGHT * trans
                     candidates.append((
                         not jump_ok, err + temporal, err, rvec, tvec, q,
                         len(rvecs), rot, trans))
@@ -294,7 +298,7 @@ class PoseSmoother:
             self.tvec = tvec
         else:
             a = self.alpha
-            self.quat = quat_lerp(self.quat, quat, a)
+            self.quat = quat_linear_blend(self.quat, quat, a)
             self.tvec = a * tvec + (1.0 - a) * self.tvec
         return self.quat.copy(), self.tvec.copy()
 

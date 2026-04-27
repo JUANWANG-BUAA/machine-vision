@@ -21,9 +21,7 @@ Headless 模式命令（直接键入，无需回车）:
 import argparse
 import json
 import os
-import select
 import sys
-import termios
 import threading
 import time
 
@@ -32,17 +30,40 @@ import numpy as np
 
 from camera_profile import CameraProfile
 from config import get_config
-from vision.camera import UndistortCache, open_camera
+from vision.camera import CameraSession, FpsCounter, open_camera
 from vision.detector import create_detector, detect_tag
 from vision.pnp import solve_pose_stable
+
+# Unix-only imports for headless mode
+try:
+    import select
+    import termios
+    _HAS_TERMIOS = True
+except ImportError:
+    _HAS_TERMIOS = False
+    select = None  # type: ignore
+    termios = None  # type: ignore
 
 
 # ---------------------------------------------------------------------------
 # Headless 模式的 stdin 非阻塞读取（raw 模式 + 后台线程）
+# Unix only — Windows lacks termios
 # ---------------------------------------------------------------------------
-_stdin_fd = sys.stdin.fileno()
+if _HAS_TERMIOS:
+    _stdin_fd = sys.stdin.fileno()
+else:
+    _stdin_fd = None
 _stdin_old_attrs = None
 _stdin_buf = ""
+
+
+def _require_headless():
+    """Raise a clear error if headless mode is unavailable on this platform."""
+    if not _HAS_TERMIOS:
+        raise SystemExit(
+            "Headless mode requires Unix (Linux/macOS) — 'termios' module not available.\n"
+            "On Windows, use GUI mode instead (omit --headless)."
+        )
 
 
 def _stdin_raw_on():
@@ -172,31 +193,19 @@ def main():
 
     cfg = get_config(args.config)
 
-    # --- 相机标定文件加载，支持 fallback ---
-    profile = None
+    # --- Camera session ---
     if os.path.exists(args.profile):
-        profile = CameraProfile.load(args.profile)
-        cfg._raw["camera_profile"] = args.profile
+        session = CameraSession.from_profile(args.profile)
+        cfg.set_override("camera_profile", args.profile)
     else:
         _info_line(f"[WARN] Profile not found: {args.profile}")
         _info_line(f"[WARN] Falling back to embedded camera params from pipeline_config.json")
-        cfg._raw["camera_profile"] = None
-        # 构造一个 fallback profile（无畸变）
-        from camera_profile import CameraProfile as CP
-        profile = CP(
-            name="embedded_fallback",
-            K=np.array([[cfg.camera.fx, 0, cfg.camera.cx],
-                        [0, cfg.camera.fy, cfg.camera.cy],
-                        [0, 0, 1]], dtype=np.float64),
-            dist_coeffs=np.zeros(5, dtype=np.float64),
-            image_width=cfg.camera.image_width,
-            image_height=cfg.camera.image_height,
-            reprojection_error_px=0.0,
-            calibration_target={},
-        )
+        cfg.set_override("camera_profile", None)
+        session = CameraSession.from_embedded_config(cfg)
 
     # --- 平台检测 ---
-    machine = os.uname().machine
+    import platform
+    machine = platform.uname().machine
     is_arm = machine.startswith("arm") or machine.startswith("aarch64")
     if is_arm:
         _info_line(f"[INFO] ARM platform detected ({machine}).")
@@ -223,12 +232,11 @@ def main():
     os.makedirs(args.save_dir, exist_ok=True)
     detector = create_detector(cfg, refine_subpix=True)
     tag_size = cfg.tag.size
-    undistorter = UndistortCache(alpha=1.0)
 
     saved = 0
-    last_time = time.time()
     last_status = 0.0
     fps = 0.0
+    fps_counter = FpsCounter()
     method_str = "raw+dist" if args.raw_detect else "undistorted"
 
     # --- headless 模式初始化 ---
@@ -237,6 +245,7 @@ def main():
     collect_mode = current_distance is not None
 
     if headless:
+        _require_headless()
         # 清空 stdin 残留，避免残留字符被当作命令
         while select.select([sys.stdin], [], [], 0)[0]:
             try:
@@ -299,23 +308,9 @@ def main():
             if not ok:
                 continue
 
-            now = time.time()
-            dt = now - last_time
-            last_time = now
-            if dt > 0:
-                fps = 0.9 * fps + 0.1 * (1.0 / dt) if fps else 1.0 / dt
+            fps = fps_counter.update()
 
-            h, w = frame.shape[:2]
-            raw_K = profile.get_scaled_K(w, h)
-            dc = profile.dist_coeffs
-
-            if args.raw_detect:
-                proc = frame
-                K = raw_K
-                dist_coeffs = dc
-            else:
-                proc, K = undistorter.apply(frame, raw_K, dc)
-                dist_coeffs = None
+            proc, K, dist_coeffs = session.prepare(frame, raw_detect=args.raw_detect)
 
             corners, ids = detect_tag(proc, detector=detector, config=cfg)
 

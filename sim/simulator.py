@@ -255,6 +255,110 @@ def simulate(x, y, z, yaw, pitch, roll,
     return img, annot
 
 
+def simulate_multi(tag_specs, K=None, image_size=None, config=None):
+    """Render multiple AprilTags on a single canvas.
+
+    Args:
+        tag_specs: list of dicts, each with keys:
+            x, y, z, yaw, pitch, roll, tag_id
+        K: camera intrinsics (optional, from config if None)
+        image_size: output image size (optional, from config if None)
+        config: config object (optional)
+
+    Returns:
+        img: rendered image (BGR uint8), or None if all tags invalid
+        annot: annotation dict with "tags" array and "valid" flag
+    """
+    if config is None:
+        config = get_config()
+
+    if K is None:
+        K = config.camera.K
+    if image_size is None:
+        image_size = config.camera.image_size
+
+    W, H = image_size
+    tag_size = config.tag.size
+    bg_color = tuple(config.simulator.background_color)
+    canvas = np.full((H, W, 3), bg_color, dtype=np.uint8)
+
+    # Render each tag individually to get projections, then sort by depth
+    tag_results = []
+    for spec in tag_specs:
+        tid = spec.get("tag_id", 0)
+        x, y, z = spec["x"], spec["y"], spec["z"]
+        yaw = spec.get("yaw", 0)
+        pitch = spec.get("pitch", 0)
+        roll = spec.get("roll", 0)
+
+        t = np.array([x, y, z], dtype=np.float64)
+        R = euler_to_R(yaw, pitch, roll)
+        corners_2d, corners_3d, Z_C = project_corners(tag_size, K, R, t)
+        avg_z = float(np.mean(Z_C))
+
+        front_facing = R[2, 2] < -math.cos(config.simulator.front_facing_threshold)
+        valid, reasons, edge_lens = check_valid(
+            corners_2d, Z_C, image_size,
+            min_edge_px=config.simulator.min_edge_px,
+            min_depth=config.simulator.min_depth,
+        )
+        reasons["front_facing"] = bool(front_facing)
+        if not front_facing:
+            valid = False
+
+        w_avg = float(np.mean(edge_lens))
+        dist = float(np.linalg.norm(t))
+        z_depth = float(-(R @ t)[2])
+        rvec_gt, _ = cv2.Rodrigues(R)
+
+        tag_results.append({
+            "spec": spec,
+            "corners_2d": corners_2d,
+            "avg_z": avg_z,
+            "valid": valid,
+            "tag_img": make_tag_image(tid, family=config.tag.family),
+            "annot": {
+                "tag_id": tid,
+                "pose_world": {
+                    "position_m": {"x": float(x), "y": float(y), "z": float(z)},
+                    "orientation_deg": {"yaw": float(yaw), "pitch": float(pitch), "roll": float(roll)},
+                    "distance_euclidean_m": dist,
+                    "distance_depth_m": z_depth,
+                },
+                "rotation_cam": {
+                    "rvec": rvec_gt.flatten().tolist(),
+                },
+                "projection": {
+                    "corners_2d": corners_2d.tolist(),
+                    "avg_edge_px": w_avg,
+                },
+                "validity": reasons,
+                "valid": valid,
+            },
+        })
+
+    # Sort back-to-front so closer tags paint over farther ones
+    tag_results.sort(key=lambda tr: tr["avg_z"])
+
+    tags_annot = []
+    any_valid = False
+    for tr in tag_results:
+        tags_annot.append(tr["annot"])
+        if tr["valid"]:
+            any_valid = True
+            tag_rendered = render_tag(tr["tag_img"], tr["corners_2d"], image_size, bg_color=bg_color)
+            if tag_rendered is not None:
+                # Use the convex hull of projected corners as mask (avoids threshold issues with bg_color)
+                mask = np.zeros((H, W), dtype=np.uint8)
+                pts = tr["corners_2d"].reshape(-1, 1, 2).astype(np.int32)
+                cv2.fillConvexPoly(mask, pts, 255)
+                canvas[mask > 0] = tag_rendered[mask > 0]
+
+    img = canvas if any_valid else None
+    annot = {"tags": tags_annot, "valid": any_valid}
+    return img, annot
+
+
 if __name__ == "__main__":
     import argparse
 
@@ -266,7 +370,7 @@ if __name__ == "__main__":
 
     config = get_config(args.config)
     if args.seed is not None:
-        config._raw["simulator"]["random_seed"] = args.seed
+        config.set_override("simulator.random_seed", args.seed)
     tag_img = make_tag_image(0, family=config.tag.family)
 
     test_cases = [
@@ -300,3 +404,23 @@ if __name__ == "__main__":
                 json.dump(annot, f, indent=2)
 
     print(f"\nDone. Check {out_dir}/")
+
+    # ── Multi-tag test image: 3 tags (ID 0-2) on one canvas ──
+    multi_dir = "data/images_multi"
+    os.makedirs(multi_dir, exist_ok=True)
+
+    multi_specs = [
+        {"tag_id": 0, "x": -0.15, "y": 0.0, "z": 1.0, "yaw": 0, "pitch": 0, "roll": 0},
+        {"tag_id": 1, "x":  0.0,  "y": 0.0, "z": 1.0, "yaw": 0, "pitch": 0, "roll": 0},
+        {"tag_id": 2, "x":  0.15, "y": 0.0, "z": 1.0, "yaw": 0, "pitch": 0, "roll": 0},
+    ]
+
+    img_multi, annot_multi = simulate_multi(multi_specs, config=config)
+    print(f"\n  Multi-tag: valid={annot_multi['valid']}, {len(annot_multi['tags'])} tags")
+    if img_multi is not None:
+        cv2.imwrite(os.path.join(multi_dir, "multi_test_000.png"), img_multi)
+        with open(os.path.join(multi_dir, "multi_test_000.json"), "w") as f:
+            json.dump(annot_multi, f, indent=2)
+        print(f"  Saved: {multi_dir}/multi_test_000.png")
+    else:
+        print(f"  [FAIL] No valid tags in multi-tag scene")

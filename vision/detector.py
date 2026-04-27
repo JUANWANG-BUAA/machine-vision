@@ -37,35 +37,96 @@ def register_detector(name, create_fn, detect_fn):
     DETECTORS[name] = {"create": create_fn, "detect": detect_fn}
 
 
-# ── ROI tracking state (module-level, shared across frames) ─
+# ── ROI tracking ─────────────────────────────────────────
 
-_roi_state = {"tracking": False, "cx": 0, "cy": 0}
+
+class RoiTracker:
+    """Track a single tag center for ROI-based detection acceleration."""
+
+    def __init__(self):
+        self.tracking = False
+        self.cx = 0
+        self.cy = 0
+
+    def crop(self, image, size):
+        """Crop a square ROI around the last known tag center."""
+        margin = size // 2
+        h, w = image.shape[:2]
+        cx = max(0, min(w - 1, int(self.cx)))
+        cy = max(0, min(h - 1, int(self.cy)))
+        x1 = max(0, cx - margin)
+        y1 = max(0, cy - margin)
+        x2 = min(w, cx + margin)
+        y2 = min(h, cy + margin)
+        return image[y1:y2, x1:x2], x1, y1
+
+    def update(self, corners):
+        """Update tracking state from detected corners (tracks first tag only)."""
+        if corners and len(corners) > 0:
+            c = corners[0].reshape(4, 2)
+            self.cx = int(c[:, 0].mean())
+            self.cy = int(c[:, 1].mean())
+            self.tracking = True
+
+    def reset(self):
+        self.tracking = False
+
+
+# Module-level singleton for backward compat
+_roi_tracker = RoiTracker()
 
 
 def _roi_crop(image, size):
-    """Crop a square ROI around last known tag center. Returns (roi, ox, oy)."""
-    margin = size // 2
-    h, w = image.shape[:2]
-    cx = max(0, min(w - 1, int(_roi_state["cx"])))
-    cy = max(0, min(h - 1, int(_roi_state["cy"])))
-    x1 = max(0, cx - margin)
-    y1 = max(0, cy - margin)
-    x2 = min(w, cx + margin)
-    y2 = min(h, cy + margin)
-    return image[y1:y2, x1:x2], x1, y1
+    return _roi_tracker.crop(image, size)
 
 
 def _update_roi(corners):
-    """Update tracking state from detected corners (tracks first tag only)."""
-    if corners and len(corners) > 0:
-        c = corners[0].reshape(4, 2)
-        _roi_state["cx"] = int(c[:, 0].mean())
-        _roi_state["cy"] = int(c[:, 1].mean())
-        _roi_state["tracking"] = True
+    _roi_tracker.update(corners)
 
 
 def _reset_roi():
-    _roi_state["tracking"] = False
+    _roi_tracker.reset()
+
+
+# Subpixel corner refinement parameters (ArUco)
+SUBPIX_WIN_SIZE = 5
+SUBPIX_MAX_ITER = 30
+SUBPIX_MIN_ACCURACY = 0.01
+
+# ── Shared ROI-first detection dispatcher ────────────────
+
+
+def _roi_or_full(image, config, detect_fn):
+    """Try ROI detection first, fall back to full-frame on miss.
+
+    detect_fn(img) -> (corners, ids) or None
+    """
+    cfg = config or get_config()
+    roi_cfg = getattr(cfg.detection, "roi", {})
+
+    if roi_cfg.get("enabled", False) and _roi_tracker.tracking:
+        roi, ox, oy = _roi_crop(image, roi_cfg.get("size", 500))
+        result = detect_fn(roi)
+        if result is not None:
+            corners, ids = result
+            for c in corners:
+                c[:, :, 0] += ox
+                c[:, :, 1] += oy
+            _update_roi(corners)
+            return corners, ids
+        # ROI miss → fall through to full-frame
+
+    result = detect_fn(image)
+    if result is not None:
+        corners, ids = result
+        if ids is not None and len(ids) > 0:
+            _update_roi(corners)
+        else:
+            _reset_roi()
+        return corners, ids
+
+    _reset_roi()
+    return [], None
 
 
 # ── ArUco implementation ───────────────────────────────────
@@ -76,9 +137,9 @@ def _create_aruco(config):
     params = cv2.aruco.DetectorParameters()
     if hasattr(cv2.aruco, "CORNER_REFINE_SUBPIX"):
         params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-        params.cornerRefinementWinSize = 5
-        params.cornerRefinementMaxIterations = 30
-        params.cornerRefinementMinAccuracy = 0.01
+        params.cornerRefinementWinSize = SUBPIX_WIN_SIZE
+        params.cornerRefinementMaxIterations = SUBPIX_MAX_ITER
+        params.cornerRefinementMinAccuracy = SUBPIX_MIN_ACCURACY
     return cv2.aruco.ArucoDetector(dictionary, params)
 
 
@@ -86,32 +147,15 @@ def _detect_aruco(image, detector, config):
     cfg = config or get_config()
     detector = detector or _create_aruco(cfg)
 
-    roi_cfg = getattr(cfg.detection, "roi", {})
-    if roi_cfg.get("enabled", False) and _roi_state["tracking"]:
-        roi, ox, oy = _roi_crop(image, roi_cfg.get("size", 500))
-
-        filtered = preprocess_image(roi, method=cfg.detection.preprocess)
+    def _detect(img):
+        filtered = preprocess_image(img, method=cfg.detection.preprocess)
         gray = cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
         corners, ids, _ = detector.detectMarkers(gray)
-
         if ids is not None and len(ids) > 0:
-            for c in corners:
-                c[:, :, 0] += ox
-                c[:, :, 1] += oy
-            _update_roi(corners)
             return corners, ids
-        # ROI miss → fall through to full-frame
+        return None
 
-    # Full-frame detection
-    filtered = preprocess_image(image, method=cfg.detection.preprocess)
-    gray = cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
-    corners, ids, _ = detector.detectMarkers(gray)
-
-    if ids is not None and len(ids) > 0:
-        _update_roi(corners)
-    else:
-        _reset_roi()
-    return corners, ids
+    return _roi_or_full(image, cfg, _detect)
 
 
 register_detector("aruco", _create_aruco, _detect_aruco)
@@ -170,33 +214,15 @@ def _detect_apriltag(image, detector, config):
     cfg = config or get_config()
     detector = detector or _create_apriltag(cfg)
 
-    roi_cfg = getattr(cfg.detection, "roi", {})
-    if roi_cfg.get("enabled", False) and _roi_state["tracking"]:
-        roi, ox, oy = _roi_crop(image, roi_cfg.get("size", 500))
-
-        # apriltag only works on grayscale
-        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+    def _detect(img):
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
         detections = detector.detect(gray)
         corners, ids = _to_aruco_format(detections)
-
         if ids is not None and len(ids) > 0:
-            for c in corners:
-                c[:, :, 0] += ox
-                c[:, :, 1] += oy
-            _update_roi(corners)
             return corners, ids
-        # ROI miss → fall through to full-frame
+        return None
 
-    filtered = preprocess_image(image, method=cfg.detection.preprocess)
-    gray = cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
-    detections = detector.detect(gray)
-    corners, ids = _to_aruco_format(detections)
-
-    if ids is not None and len(ids) > 0:
-        _update_roi(corners)
-    else:
-        _reset_roi()
-    return corners, ids
+    return _roi_or_full(image, cfg, _detect)
 
 
 register_detector("apriltag", _create_apriltag, _detect_apriltag)

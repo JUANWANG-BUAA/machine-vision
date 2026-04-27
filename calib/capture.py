@@ -120,7 +120,8 @@ def draw_overlay(frame: np.ndarray, ok: bool, metrics: dict, corners, pattern, s
 
 
 def open_camera(index: int, width: int | None, height: int | None):
-    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+    backend = cv2.CAP_DSHOW if hasattr(cv2, "CAP_DSHOW") else cv2.CAP_ANY
+    cap = cv2.VideoCapture(index, backend)
     if not cap.isOpened():
         cap.release()
         cap = cv2.VideoCapture(index)

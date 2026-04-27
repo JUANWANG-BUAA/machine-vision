@@ -165,7 +165,7 @@ def main():
     args = parser.parse_args()
 
     config = get_config(args.config)
-    config._raw["camera_profile"] = args.profile
+    config.set_override("camera_profile", args.profile)
 
     image_exts = (".jpg", ".jpeg", ".png", ".bmp")
     paths = []

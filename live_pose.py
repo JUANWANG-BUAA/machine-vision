@@ -13,9 +13,8 @@ import time
 import cv2
 import numpy as np
 
-from camera_profile import CameraProfile
 from config import get_config
-from vision.camera import UndistortCache, open_camera
+from vision.camera import CameraSession, FpsCounter, open_camera
 from vision.detector import create_detector, detect_tag
 from vision.drawing import draw_axes, draw_text
 from vision.pnp import (
@@ -50,7 +49,7 @@ def build_parser():
 def main():
     args = build_parser().parse_args()
     cfg = get_config(args.config)
-    profile = CameraProfile.load(args.profile)
+    session = CameraSession.from_profile(args.profile)
     cap = open_camera(args.camera, args.width, args.height)
     if not cap.isOpened():
         raise SystemExit(f"Could not open camera index {args.camera}")
@@ -58,15 +57,12 @@ def main():
     os.makedirs(args.save_dir, exist_ok=True)
     detector = create_detector(cfg, refine_subpix=True)
     tag_size = cfg.tag.size
-    raw_dist_coeffs = profile.dist_coeffs
     saved = 0
-    last_time = time.time()
-    fps = 0.0
+    fps_counter = FpsCounter()
     smoother = PoseSmoother(alpha=max(0.0, min(1.0, args.smooth_alpha)))
-    undistorter = UndistortCache(alpha=1.0)
 
     print(f"Camera : {args.camera}")
-    print(f"Profile: {args.profile}")
+    print(f"Profile: {session.name}")
     print(f"Tag    : {cfg.tag.family_name}, size={tag_size:.4f} m")
     print(f"Mode   : {'raw detect + distCoeffs PnP' if args.raw_detect else 'undistort frame + zero-dist PnP'}")
     print(f"PnP    : {args.pnp_flag}, smooth alpha={args.smooth_alpha}")
@@ -78,21 +74,8 @@ def main():
             if not ok:
                 continue
 
-            now = time.time()
-            dt = now - last_time
-            last_time = now
-            if dt > 0:
-                fps = 0.9 * fps + 0.1 * (1.0 / dt) if fps else 1.0 / dt
-
-            h, w = frame.shape[:2]
-            raw_K = profile.get_scaled_K(w, h)
-            if args.raw_detect:
-                proc = frame
-                K = raw_K
-                dist_coeffs = raw_dist_coeffs
-            else:
-                proc, K = undistorter.apply(frame, raw_K, raw_dist_coeffs)
-                dist_coeffs = None
+            fps = fps_counter.update()
+            proc, K, dist_coeffs = session.prepare(frame, raw_detect=args.raw_detect)
 
             corners, ids = detect_tag(proc, detector=detector, config=cfg)
 

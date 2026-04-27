@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-AprilTag monocular vision simulation and distance measurement system. Generates synthetic AprilTag images with known 6DOF poses, applies realistic camera degradation, then evaluates distance estimation algorithms against ground truth.
+AprilTag monocular vision simulation and distance measurement system. Generates synthetic AprilTag images with known 6DOF poses, applies realistic camera degradation, then evaluates distance estimation algorithms against ground truth. Also supports real-camera measurement with calibrated profiles.
 
 ## Commands
 
@@ -34,8 +34,8 @@ python detect_and_measure.py
 python detect_and_measure.py --config my_config.json
 python detect_and_measure.py --dataset data/dataset --output results.json
 python detect_and_measure.py --preprocess gaussian --refine
-python detect_and_measure.py --demo                  # 跑 dataset 前先跑单图 demo
-python detect_and_measure.py --dataset path/to/photos/  # 真实相机模式（需配置 camera_profile）
+python detect_and_measure.py --demo                  # run single-image demo before dataset
+python detect_and_measure.py --dataset path/to/photos/  # real-camera mode (requires camera_profile in config)
 
 # Evaluate results against ground truth
 python eval.py                                              # prints to stdout + auto-saves report
@@ -67,6 +67,7 @@ python measure_on_plane.py --camera 1 --profile camera_profiles/cam_1920x1080.js
 # Evaluate real-world distance measurements (filenames encode GT)
 python eval_real_distance.py --profile camera_profiles/cam_1920x1080.json
 python eval_real_distance.py --images "data/real_distance/*.jpg" --profile camera_profiles/cam_1920x1080.json --labels labels.csv
+python eval_real_distance.py --profile camera_profiles/cam_1920x1080.json -n 5 --verbose   # limit samples, verbose output
 
 # Evaluate 6DOF pose on real photos + linear fit → data/results/real_distance/
 python eval_6dof.py --profile camera_profiles/cam_1920x1080.json
@@ -75,6 +76,20 @@ python eval_6dof.py --images "data/real_distance/*.jpg" --profile camera_profile
 # Real-time distance measurement with optional regression correction
 python live_measure.py --camera 1 --profile camera_profiles/cam_1920x1080.json
 python live_measure.py --camera 1 --profile camera_profiles/cam_1920x1080.json --raw-detect --regression none
+
+# Headless mode (terminal-only, for SSH / no-GUI scenarios)
+python live_measure.py --headless --camera 1 --profile camera_profiles/cam_1920x1080.json
+
+# Dataset collection mode (save frames with standardized filenames)
+python live_measure.py --headless --camera 1 --collect 0.50     # save frames at 0.50m ground truth
+
+# One-shot capture + PnP measurement (no live stream)
+python snap_measure.py --camera 1 --profile camera_profiles/cam_1920x1080.json
+python snap_measure.py --camera 1 --warmup 10 --save data/capture.jpg
+
+# Multi-tag headless 6DOF terminal monitor (all detected tags)
+python multi_tag_pose.py --camera 1 --profile camera_profiles/cam_1920x1080.json
+python multi_tag_pose.py --camera 1 --raw-detect --status-interval 1.0
 
 ```
 
@@ -105,12 +120,12 @@ Every script supports `--config <path>` to use a custom config file. Some script
 |---|---|
 | `camera` | fx, fy, cx, cy, image_width, image_height |
 | `tag` | size, family (string name), tag_id |
-| `detection` | preprocess method, corner refinement toggle/params |
+| `detection` | detector `type` (aruco/apriltag/custom), preprocess method, corner refinement toggle/params, ROI |
 | `algorithms` | per-method enable/gt_type/flags (e.g., PnP solver variant) |
 | `degradation` | per-stage enable toggle + parameter ranges |
 | `simulator` | validity thresholds, background color |
 | `dataset` | output_dir, sweep definitions |
-| `camera_profile` | path to camera calibration JSON, or `null` to use embedded `camera` params (仿真模式) |
+| `camera_profile` | path to camera calibration JSON, or `null` to use embedded `camera` params (synthetic mode) |
 | `pipeline` | input_dir, output_dir, debug_dir |
 
 ### Adding a New Algorithm

@@ -52,7 +52,17 @@ def quat_angle_deg(q1, q2):
     return float(np.degrees(2.0 * np.arccos(dot)))
 
 
-def quat_lerp(q_prev, q_new, alpha):
+def quat_linear_blend(q_prev, q_new, alpha):
+    """Linear blend (LERP) of two quaternions, then re-normalize.
+
+    This is a fast approximation to SLERP.  For small deltas (high alpha
+    values, ~0.75+) the angular error is negligible.  For large-angle
+    interpolation, prefer a true SLERP implementation.
+    """
     q_new = quat_align(quat_normalize(q_new), q_prev)
     return quat_normalize((1.0 - alpha) * q_prev + alpha * q_new)
+
+
+# Backward-compat alias
+quat_lerp = quat_linear_blend
 

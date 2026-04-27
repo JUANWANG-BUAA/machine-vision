@@ -213,10 +213,10 @@ if __name__ == "__main__":
 
     # 命令行参数覆盖
     if args.no_degrade:
-        config._raw["degradation"]["enabled"] = False
+        config.set_override("degradation.enabled", False)
     if args.output_dir:
-        config._raw["dataset"]["output_dir"] = args.output_dir
+        config.set_override("dataset.output_dir", args.output_dir)
     if args.seed is not None:
-        config._raw["simulator"]["random_seed"] = args.seed
+        config.set_override("simulator.random_seed", args.seed)
 
     generate(config)

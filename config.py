@@ -265,6 +265,19 @@ class Config:
         val = self._raw.get("camera_profile")
         return val if val else None
 
+    def set_override(self, path, value):
+        """Set a config value from CLI override at runtime.
+
+        path: dotted string like "detection.preprocess" or top-level "camera_profile"
+        """
+        parts = path.split(".")
+        target = self._raw
+        for part in parts[:-1]:
+            if part not in target:
+                target[part] = {}
+            target = target[part]
+        target[parts[-1]] = value
+
     def save(self, config_path=None):
         """保存配置到文件"""
         path = config_path or self.config_path

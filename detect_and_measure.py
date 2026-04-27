@@ -19,6 +19,8 @@ from vision.detector import create_detector, detect_tag, preprocess_image
 from vision.geometry import dist_coeffs_array, tag_object_points
 from vision.pnp import compute_reprojection_error
 
+CORNER_REFINE_BLEND = 0.5  # blend factor for projection-corner refinement iteration
+
 
 def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None):
     """用重投影迭代优化角点
@@ -62,8 +64,7 @@ def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None
         if mean_error < threshold:
             break
 
-        alpha = 0.5
-        current_corners = alpha * projected + (1 - alpha) * current_corners
+        current_corners = CORNER_REFINE_BLEND * projected + (1.0 - CORNER_REFINE_BLEND) * current_corners
 
     refined_corners = [current_corners.reshape(1, 4, 2)]
     return refined_corners, rvec, tvec, mean_error
@@ -91,12 +92,9 @@ def process_image(image_path, config=None, verbose=False):
     # 加载 camera profile（如有），去畸变 + 替换内参 K
     dist_coeffs = None
     if config.camera_profile:
-        from camera_profile import CameraProfile
-        from vision.camera import UndistortCache
-        profile = CameraProfile.load(config.camera_profile)
-        h, w = img.shape[:2]
-        undistorter = UndistortCache(alpha=1.0)
-        img, K = undistorter.apply(img, profile.get_scaled_K(w, h), profile.dist_coeffs)
+        from vision.camera import CameraSession
+        session = CameraSession.from_profile(config.camera_profile)
+        img, K, _ = session.prepare(img, raw_detect=False)
     else:
         K = config.camera.K
 
@@ -268,9 +266,9 @@ if __name__ == "__main__":
 
     # 命令行参数覆盖
     if args.preprocess is not None:
-        config._raw["detection"]["preprocess"] = args.preprocess
+        config.set_override("detection.preprocess", args.preprocess)
     if args.refine is not None:
-        config._raw["detection"]["refine_corners"] = args.refine
+        config.set_override("detection.refine_corners", args.refine)
 
     # single image demo（仅 --demo 时运行）
     if args.demo:

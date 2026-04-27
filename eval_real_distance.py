@@ -257,7 +257,7 @@ def main():
     args = parser.parse_args()
 
     config = get_config(args.config)
-    config._raw["camera_profile"] = args.profile
+    config.set_override("camera_profile", args.profile)
 
     labels = load_label_csv(args.labels) if args.labels else {}
     images = collect_images(args.images)

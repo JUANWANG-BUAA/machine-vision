@@ -14,9 +14,8 @@ import time
 import cv2
 import numpy as np
 
-from camera_profile import CameraProfile
 from config import get_config
-from vision.camera import UndistortCache, open_camera
+from vision.camera import CameraSession, open_camera
 from vision.detector import create_detector, detect_tag
 from vision.pnp import solve_pose_stable
 
@@ -36,22 +35,12 @@ def main():
 
     cfg = get_config(args.config)
 
-    # --- Profile ---
+    # --- Camera session ---
     if os.path.exists(args.profile):
-        profile = CameraProfile.load(args.profile)
+        session = CameraSession.from_profile(args.profile)
     else:
         print(f"[WARN] Profile not found: {args.profile}, using embedded camera params")
-        profile = CameraProfile(
-            name="embedded",
-            K=np.array([[cfg.camera.fx, 0, cfg.camera.cx],
-                        [0, cfg.camera.fy, cfg.camera.cy],
-                        [0, 0, 1]], dtype=np.float64),
-            dist_coeffs=np.zeros(5, dtype=np.float64),
-            image_width=cfg.camera.image_width,
-            image_height=cfg.camera.image_height,
-            reprojection_error_px=0.0,
-            calibration_target={},
-        )
+        session = CameraSession.from_embedded_config(cfg)
 
     # --- 摄像头 ---
     cap = open_camera(args.camera, args.width, args.height)
@@ -60,7 +49,6 @@ def main():
 
     detector = create_detector(cfg, refine_subpix=True)
     tag_size = cfg.tag.size
-    undistorter = UndistortCache(alpha=1.0)
 
     # 预热：丢弃前 N 帧让自动曝光稳定
     for _ in range(args.warmup):
@@ -72,17 +60,7 @@ def main():
     if not ok:
         raise SystemExit("ERROR: Failed to read frame from camera")
 
-    h, w = frame.shape[:2]
-    raw_K = profile.get_scaled_K(w, h)
-    dc = profile.dist_coeffs
-
-    if args.raw_detect:
-        proc = frame
-        K = raw_K
-        dist_coeffs = dc
-    else:
-        proc, K = undistorter.apply(frame, raw_K, dc)
-        dist_coeffs = None
+    proc, K, dist_coeffs = session.prepare(frame, raw_detect=args.raw_detect)
 
     t0 = time.perf_counter()
     corners, ids = detect_tag(proc, detector=detector, config=cfg)

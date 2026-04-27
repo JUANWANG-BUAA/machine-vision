@@ -5,6 +5,8 @@ import numpy as np
 
 from vision.geometry import dist_coeffs_array
 
+AXIS_LENGTH_RATIO = 0.6  # 3D axis length expressed as fraction of tag size
+
 
 def draw_text(img, lines, ok=True, origin=(14, 28), font_scale=0.65,
               line_step=28, copy=True):
@@ -22,7 +24,7 @@ def draw_text(img, lines, ok=True, origin=(14, 28), font_scale=0.65,
 
 def draw_axes(img, rvec, tvec, K, dist_coeffs, tag_size, thickness=3,
               label_offset=(0, 0)):
-    axis_len = tag_size * 0.6
+    axis_len = tag_size * AXIS_LENGTH_RATIO
     obj = np.float32([
         [0, 0, 0],
         [axis_len, 0, 0],
