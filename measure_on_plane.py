@@ -171,6 +171,8 @@ def main():
     saved = 0
     fps = 0.0
     fps_counter = FpsCounter()
+    selected_tag_id = None  # None = auto-select closest
+    show_all = False
 
     mouse_state = {"pending_click": None, "action": None}
     cv2.namedWindow("Measure on Plane")
@@ -185,11 +187,12 @@ def main():
     print(f"Mode    : {'raw detect' if args.raw_detect else 'undistort frame'}")
     print()
     print("Controls:")
-    print("  left click   select point on tag plane")
-    print("  right click  remove last point")
-    print("  r            reset all points")
-    print("  s            save frame")
-    print("  q / ESC      quit")
+    print("  left click    select point on tag plane")
+    print("  right click   remove last point")
+    print("  0-9           lock to tag ID  a=show all  d/BS=auto")
+    print("  r             reset all points")
+    print("  s             save frame")
+    print("  q / ESC       quit")
 
     try:
         while True:
@@ -203,17 +206,40 @@ def main():
 
             corners, ids = detect_tag(proc, detector=detector, config=cfg)
             display = proc.copy()
-
-            tag_found = ids is not None and len(ids) > 0
+            n_tags = len(ids) if ids is not None else 0
+            tag_found = n_tags > 0
             tag_pose = None
+            target_tag_id = None
 
             if tag_found:
+                ids_flat = [int(ids[i][0]) for i in range(n_tags)]
+                # Quick distance estimates for target selection
+                tag_dists = []
+                for i in range(n_tags):
+                    quick = cv2.solvePnP(tag_object_points(tag_size),
+                                         corners[i].reshape(4, 2).astype(np.float64),
+                                         K, dist_coeffs_array(dist_coeffs),
+                                         flags=cv2.SOLVEPNP_IPPE_SQUARE)
+                    if quick[0]:
+                        tag_dists.append(float(np.linalg.norm(quick[2])))
+                    else:
+                        tag_dists.append(float("inf"))
+
+                # Resolve target
+                if selected_tag_id is not None and selected_tag_id in ids_flat:
+                    target_idx = ids_flat.index(selected_tag_id)
+                else:
+                    target_idx = int(np.argmin(tag_dists))
+                    selected_tag_id = ids_flat[target_idx]
+                target_tag_id = selected_tag_id
+
+                # Draw all tags
                 cv2.aruco.drawDetectedMarkers(display, corners, ids)
-                obj_points = tag_object_points(tag_size)
-                img_points = corners[0].reshape(4, 2).astype(np.float64)
+                # Full PnP for selected tag to build measurement plane
+                img_points = corners[target_idx].reshape(4, 2).astype(np.float64)
                 dc = dist_coeffs_array(dist_coeffs)
                 ok_pnp, rvec, tvec = cv2.solvePnP(
-                    obj_points, img_points, K, dc, flags=pnp_flag)
+                    tag_object_points(tag_size), img_points, K, dc, flags=pnp_flag)
                 if ok_pnp and float(np.linalg.norm(tvec)) > 0:
                     tag_pose = (rvec, tvec)
                     draw_axes(display, rvec, tvec, K, dist_coeffs, tag_size,
@@ -239,7 +265,8 @@ def main():
             lines = []
             if tag_found:
                 dist_pnp = float(np.linalg.norm(tvec)) if tag_pose else 0
-                lines.append(f"TAG id={int(ids[0][0])}  dist={dist_pnp:.4f}m")
+                mode_tag = f" [{n_tags}t]" if n_tags > 1 else ""
+                lines.append(f"TAG id={target_tag_id}{mode_tag}  dist={dist_pnp:.4f}m")
             else:
                 lines.append("NO TAG - show the AprilTag to the camera")
 
@@ -269,6 +296,18 @@ def main():
                 cv2.imwrite(path, frame)
                 print(f"Saved {path}")
                 saved += 1
+            elif ord("0") <= key <= ord("9"):
+                tid = key - ord("0")
+                if tag_found and tid in ids_flat:
+                    selected_tag_id = tid
+                    show_all = False
+            elif key in (ord("a"), ord("A")):
+                show_all = not show_all
+                if show_all:
+                    selected_tag_id = None
+            elif key in (8, ord("d"), ord("D")):
+                selected_tag_id = None
+                show_all = False
     finally:
         cap.release()
         cv2.destroyAllWindows()

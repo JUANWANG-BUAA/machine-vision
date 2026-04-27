@@ -315,20 +315,12 @@ def _detect_single_roi(image, cfg, detect_fn):
 
 
 def _sync_multi_tracker(cfg):
-    """Apply config values to the module-level multi-ROI tracker."""
-    global _multi_roi_tracker
+    """Apply config values to the module-level multi-ROI tracker in-place."""
     roi_cfg = getattr(cfg.detection, "roi", {})
-    size = roi_cfg.get("size", 500)
-    threshold = roi_cfg.get("union_area_threshold", 0.6)
-    interval = roi_cfg.get("full_frame_interval", 30)
-    alpha = roi_cfg.get("prediction_alpha", 0.7)
-    if (_multi_roi_tracker.roi_size != size or
-            _multi_roi_tracker.union_threshold != threshold or
-            _multi_roi_tracker.full_frame_interval != interval or
-            _multi_roi_tracker.prediction_alpha != alpha):
-        _multi_roi_tracker = MultiRoiTracker(
-            roi_size=size, union_threshold=threshold,
-            full_frame_interval=interval, prediction_alpha=alpha)
+    _multi_roi_tracker.roi_size = roi_cfg.get("size", 500)
+    _multi_roi_tracker.union_threshold = roi_cfg.get("union_area_threshold", 0.6)
+    _multi_roi_tracker.full_frame_interval = roi_cfg.get("full_frame_interval", 30)
+    _multi_roi_tracker.prediction_alpha = roi_cfg.get("prediction_alpha", 0.7)
 
 
 def _detect_multi_roi(image, cfg, detect_fn):
