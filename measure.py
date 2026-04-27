@@ -175,46 +175,62 @@ if __name__ == "__main__":
     print(f"  Tag  : {cfg.tag.family_name}, size={cfg.tag.size:.3f}m")
     print(f"{'='*60}")
 
-    # 加载 GT（仅仿真模式有）
+    # Load GT (synthetic mode only — supports single-tag and multi-tag JSON)
     gt_path = os.path.splitext(args.image)[0] + ".json"
     gt_eucl = gt_depth = None
     if session is None and os.path.exists(gt_path):
         with open(gt_path) as f:
             gt_raw = json.load(f)
-        gt_eucl = gt_raw["pose_world"]["distance_euclidean_m"]
-        gt_depth = gt_raw["pose_world"].get("distance_depth_m", gt_eucl)
+        # Handle multi-tag GT format: use first valid tag
+        if "tags" in gt_raw:
+            for tag_gt in gt_raw["tags"]:
+                if tag_gt.get("valid", True):
+                    gt_raw = tag_gt  # re-point to single-tag structure
+                    break
+        if "pose_world" in gt_raw:
+            gt_eucl = gt_raw["pose_world"]["distance_euclidean_m"]
+            gt_depth = gt_raw["pose_world"].get("distance_depth_m", gt_eucl)
 
     if not detected:
         print(f"\n  [FAIL] 未检测到 AprilTag")
         sys.exit(0)
 
-    c = corners[0].reshape(4, 2)
-    w_avg = float(np.mean([np.linalg.norm(c[i] - c[(i + 1) % 4]) for i in range(4)]))
-
-    if gt_eucl is not None:
-        print(f"\n  Tag ID  : {int(ids[0][0])}")
-        print(f"  GT      : 欧几={gt_eucl:.3f}m  深度={gt_depth:.3f}m")
-    else:
-        print(f"\n  Tag ID  : {int(ids[0][0])}  (无 GT 文件)")
-    print(f"  Corners : TL=({c[0][0]:.0f},{c[0][1]:.0f})  TR=({c[1][0]:.0f},{c[1][1]:.0f})"
-          f"  BR=({c[2][0]:.0f},{c[2][1]:.0f})  BL=({c[3][0]:.0f},{c[3][1]:.0f})")
-    print(f"  Avg edge: {w_avg:.1f}px")
-    print()
-
-    # 运行所有已注册算法
     enabled = cfg.algorithms.get_enabled()
-    for name in enabled:
-        if name not in METHODS:
-            continue
-        info = METHODS[name]
-        mr = info["fn"](corners, K, cfg.tag.size, dist_coeffs=dist_coeffs)
-        dist = mr["distance_m"]
+    n_tags = len(ids)
 
-        gt_type = info.get("gt", "eucl")
-        gt_val = gt_eucl if gt_type == "eucl" else gt_depth
-        err = abs(dist - gt_val) / gt_val * 100 if (dist is not None and gt_val and gt_val > 0) else None
+    for tag_idx in range(n_tags):
+        if n_tags > 1:
+            print(f"\n  {'─' * 56}")
+            print(f"  Tag {tag_idx + 1}/{n_tags}")
+            print(f"  {'─' * 56}")
 
-        dist_s = f"{dist:.4f}m" if dist is not None else "FAILED"
-        err_s = f"  err={err:.2f}%" if err is not None else ""
-        print(f"  [{name:>28s}] {dist_s}{err_s}")
+        tag_corners = [corners[tag_idx]]  # single-element list for algorithm interface
+        c = corners[tag_idx].reshape(4, 2)
+        w_avg = float(np.mean([np.linalg.norm(c[i] - c[(i + 1) % 4]) for i in range(4)]))
+
+        if gt_eucl is not None:
+            print(f"\n  Tag ID  : {int(ids[tag_idx][0])}")
+            print(f"  GT      : 欧几={gt_eucl:.3f}m  深度={gt_depth:.3f}m")
+        else:
+            print(f"\n  Tag ID  : {int(ids[tag_idx][0])}  (无 GT 文件)")
+        print(f"  Corners : TL=({c[0][0]:.0f},{c[0][1]:.0f})  TR=({c[1][0]:.0f},{c[1][1]:.0f})"
+              f"  BR=({c[2][0]:.0f},{c[2][1]:.0f})  BL=({c[3][0]:.0f},{c[3][1]:.0f})")
+        print(f"  Avg edge: {w_avg:.1f}px")
+        print()
+
+        # 运行所有已注册算法
+        for name in enabled:
+            if name not in METHODS:
+                continue
+            info = METHODS[name]
+            mr = info["fn"](tag_corners, K, cfg.tag.size, dist_coeffs=dist_coeffs)
+            dist = mr["distance_m"]
+
+            gt_type = info.get("gt", "eucl")
+            gt_val = gt_eucl if gt_type == "eucl" else gt_depth
+            err = abs(dist - gt_val) / gt_val * 100 if (dist is not None and gt_val and gt_val > 0) else None
+
+            dist_s = f"{dist:.4f}m" if dist is not None else "FAILED"
+            err_s = f"  err={err:.2f}%" if err is not None else ""
+            print(f"  [{name:>28s}] {dist_s}{err_s}")
     print()

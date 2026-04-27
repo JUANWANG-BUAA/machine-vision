@@ -73,14 +73,11 @@ def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None
 # ── 核心管线 ──────────────────────────────────────────────
 
 def process_image(image_path, config=None, verbose=False):
-    """处理单张图像
+    """Process single image — detect all tags and run all enabled algorithms per tag.
 
-    Args:
-        image_path: 图像路径
-        config: 配置对象
-        verbose: 是否打印详细信息
     Returns:
-        检测结果字典
+        {"tags": [{"tag_id": int, "corners": [...], "distance_xxx": ..., ...}, ...]}
+        Empty tags array means no tag detected.
     """
     if config is None:
         config = get_config()
@@ -89,7 +86,7 @@ def process_image(image_path, config=None, verbose=False):
     if img is None:
         return None
 
-    # 加载 camera profile（如有），去畸变 + 替换内参 K
+    # Camera profile / undistortion
     dist_coeffs = None
     if config.camera_profile:
         from vision.camera import CameraSession
@@ -101,59 +98,82 @@ def process_image(image_path, config=None, verbose=False):
     tag_size = config.tag.size
     detector = create_detector(config)
 
+    # Reset ROI tracker to avoid state leaking from previous calls
+    from vision.detector import _roi_tracker
+    _roi_tracker.reset()
+
     corners, ids = detect_tag(img, detector=detector, config=config)
     if ids is None or len(ids) == 0:
         if verbose:
             print("    [FAIL] No AprilTag detected")
-        return {"detected": False}
+        return {"tags": []}
 
-    c = corners[0].reshape(4, 2)
-    result = {"detected": True, "tag_id": int(ids[0][0]),
-              "corners": c.tolist()}
-
-    # 可选：用重投影优化角点
-    if config.detection.refine_corners:
-        refined_corners, rvec_refined, tvec_refined, repr_error = \
-            refine_with_reprojection(corners, K, tag_size,
-                                     dist_coeffs=dist_coeffs, config=config)
-        result["reprojection_error"] = repr_error
-        if rvec_refined is not None:
-            result["rvec_refined"] = rvec_refined.flatten().tolist()
-            result["tvec_refined"] = tvec_refined.flatten().tolist()
-            result["distance_refined"] = float(np.linalg.norm(tvec_refined))
-        corners = refined_corners
-        c = corners[0].reshape(4, 2)
-        result["corners_refined"] = c.tolist()
-
-    # 遍历所有已注册算法
     enabled_methods = config.algorithms.get_enabled()
-    for method_name in enabled_methods:
-        if method_name not in METHODS:
-            continue
-        method_info = METHODS[method_name]
-        mr = method_info["fn"](corners, K, tag_size, dist_coeffs=dist_coeffs)
-        result[f"distance_{method_name}"] = mr["distance_m"]
-        if mr.get("rvec") is not None:
-            result[f"rvec_{method_name}"] = mr["rvec"]
-        if mr.get("tvec") is not None:
-            result[f"tvec_{method_name}"] = mr["tvec"]
+    tags = []
+
+    for i in range(len(ids)):
+        tag_corners = [corners[i]]  # single-element list for algorithm interface
+        tag_id = int(ids[i][0])
+
+        tag_result = {"tag_id": tag_id,
+                      "corners": corners[i].reshape(4, 2).tolist()}
+
+        # Optional: corner refinement per tag
+        if config.detection.refine_corners:
+            refined_corners, rvec_refined, tvec_refined, repr_error = \
+                refine_with_reprojection(tag_corners, K, tag_size,
+                                         dist_coeffs=dist_coeffs, config=config)
+            tag_result["reprojection_error"] = repr_error
+            if rvec_refined is not None:
+                tag_result["rvec_refined"] = rvec_refined.flatten().tolist()
+                tag_result["tvec_refined"] = tvec_refined.flatten().tolist()
+                tag_result["distance_refined"] = float(np.linalg.norm(tvec_refined))
+            tag_corners = refined_corners
+
+        # Run all enabled algorithms for this tag
+        for method_name in enabled_methods:
+            if method_name not in METHODS:
+                continue
+            method_info = METHODS[method_name]
+            mr = method_info["fn"](tag_corners, K, tag_size, dist_coeffs=dist_coeffs)
+            tag_result[f"distance_{method_name}"] = mr["distance_m"]
+            if mr.get("rvec") is not None:
+                tag_result[f"rvec_{method_name}"] = mr["rvec"]
+            if mr.get("tvec") is not None:
+                tag_result[f"tvec_{method_name}"] = mr["tvec"]
+            # Pass through extra keys from algorithm return
+            for extra_key in ("edge_lens", "avg_edge_px", "reproj_err",
+                              "quat", "candidates", "held",
+                              "jump_rot_deg", "jump_trans_m"):
+                if extra_key in mr:
+                    tag_result[extra_key] = mr[extra_key]
+
+        tags.append(tag_result)
 
     if verbose:
-        print(f"    Tag ID   : {int(ids[0][0])}")
+        c0 = corners[0].reshape(4, 2)
         labels = ["TL", "TR", "BR", "BL"]
-        print(f"    Corners  : " + "  ".join(
-            f"{l}=({c[i][0]:.1f},{c[i][1]:.1f})" for i, l in enumerate(labels)))
-        if "reprojection_error" in result:
-            print(f"    Reproj err: {result['reprojection_error']:.2f} px")
-        for method_name in enabled_methods:
-            dist = result.get(f"distance_{method_name}")
-            tag = f"    [{method_name:>12s}]"
-            if dist is not None:
-                print(f"{tag} dist = {dist:.4f} m")
-            else:
-                print(f"{tag} FAILED")
+        for ti, tag_result in enumerate(tags):
+            tid = tag_result["tag_id"]
+            corners_2d = tag_result["corners"]
+            print(f"    Tag ID   : {tid}"
+                  + (f"  ({ti+1}/{len(tags)})" if len(tags) > 1 else ""))
+            print(f"    Corners  : " + "  ".join(
+                f"{l}=({corners_2d[i][0]:.1f},{corners_2d[i][1]:.1f})"
+                for i, l in enumerate(labels)))
+            if "reprojection_error" in tag_result:
+                print(f"    Reproj err: {tag_result['reprojection_error']:.2f} px")
+            for method_name in enabled_methods:
+                dist = tag_result.get(f"distance_{method_name}")
+                tag = f"    [{method_name:>12s}]"
+                if dist is not None:
+                    print(f"{tag} dist = {dist:.4f} m")
+                else:
+                    print(f"{tag} FAILED")
+            if ti < len(tags) - 1:
+                print()
 
-    return result
+    return {"tags": tags}
 
 
 def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
@@ -226,10 +246,11 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
         if res is not None:
             results[name] = res
 
-    n_det = sum(1 for r in results.values() if r.get("detected"))
+    n_det = sum(1 for r in results.values() if len(r.get("tags", [])) > 0)
+    n_tags_total = sum(len(r["tags"]) for r in results.values())
     print(f"\n{sep}")
-    print(f"  Done: {n_det}/{len(samples)} detected, "
-          f"{len(results)-n_det} failed")
+    print(f"  Done: {n_det}/{len(samples)} images detected, "
+          f"{len(results)-n_det} failed, {n_tags_total} tags total")
     if skipped:
         print(f"  Skipped: {len(skipped)} (file not found)")
         for s in skipped[:5]:
@@ -239,8 +260,17 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
     print(f"  Saved: {out_path}")
     print(sep)
 
+    class _JsonEncoder(json.JSONEncoder):
+        def default(self, o):
+            import numpy as np
+            if isinstance(o, (np.floating, np.integer)):
+                return float(o)
+            if isinstance(o, np.ndarray):
+                return o.tolist()
+            return super().default(o)
+
     with open(out_path, "w") as f:
-        json.dump(results, f, indent=2)
+        json.dump(results, f, indent=2, cls=_JsonEncoder)
     return results
 
 

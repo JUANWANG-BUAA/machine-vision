@@ -73,22 +73,35 @@ def main():
             print(f"Frame saved to: {args.save}")
         sys.exit(1)
 
-    tag_id = int(ids[0][0])
+    # Select closest tag
+    n_tags = len(ids)
+    best_dist = float("inf")
+    best_idx = 0
+    best_tag_id = int(ids[0][0])
     pnp_flag = cfg.algorithms.algorithms.get("pnp", {}).get("flags", "IPPE_SQUARE")
-    pnp_result = solve_pose_stable(corners, K, tag_size,
+
+    for i in range(n_tags):
+        quick = solve_pose_stable([corners[i]], K, tag_size, dist_coeffs,
+                                  flag="HOMOGRAPHY")
+        d = quick.get("distance_m", float("inf"))
+        if d is not None and d < best_dist:
+            best_dist = d
+            best_idx = i
+            best_tag_id = int(ids[i][0])
+
+    pnp_result = solve_pose_stable([corners[best_idx]], K, tag_size,
                                     dist_coeffs=dist_coeffs,
                                     flag=pnp_flag, previous_pose=None)
     raw_dist = pnp_result["distance_m"]
     rvec = pnp_result.get("rvec")
     tvec = pnp_result.get("tvec")
 
-    # 可选：保存
     if args.save:
         cv2.imwrite(args.save, frame)
         print(f"Frame saved to: {args.save}")
 
-    # 输出
-    print(f" Tag ID   : {tag_id}")
+    tag_label = f" (closest of {n_tags})" if n_tags > 1 else ""
+    print(f" Tag ID   : {best_tag_id}{tag_label}")
     print(f" Distance : {raw_dist:.4f} m")
     if rvec is not None and tvec is not None:
         tv = np.asarray(tvec)

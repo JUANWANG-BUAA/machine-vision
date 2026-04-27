@@ -53,11 +53,38 @@ def _translation_component_errors(tvec_est, gt_orient):
     return {"tx": tx, "ty": ty, "tz": tz}
 
 
-def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, output_path=None):
-    """对比检测结果与Ground Truth，输出误差统计
+def _load_gt_as_tags_dict(gt_path):
+    """Load GT JSON, normalising single-tag and multi-tag formats to {tag_id: gt_dict}."""
+    with open(gt_path, "r") as f:
+        gt = json.load(f)
 
-    自动发现 results 中所有 distance_* 字段，
-    根据注册表中的 gt 类型选择对应的真值进行对比。
+    if "tags" in gt:
+        # Multi-tag format: {"tags": [{...}, {...}]}
+        return {tag["tag_id"]: tag for tag in gt["tags"] if tag.get("valid", False)}
+
+    # Single-tag format: {"pose_world": {...}, "projection": {...}, "valid": ...}
+    if gt.get("valid", False):
+        gt["tag_id"] = 0
+        return {0: gt}
+    return {}
+
+
+def _collect_method_names(results):
+    """Discover distance_* methods from multi-tag results."""
+    result_keys = set()
+    for res in results.values():
+        for tag_result in res.get("tags", []):
+            for k in tag_result:
+                if k.startswith("distance_"):
+                    result_keys.add(k)
+    return sorted(k.removeprefix("distance_") for k in result_keys)
+
+
+def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, output_path=None):
+    """Contrast detection results with ground truth, output error statistics.
+
+    Works with unified multi-tag format: each sample's result is {"tags": [...]}.
+    Each tag is matched to GT by tag_id.
     """
     if config is None:
         config = get_config()
@@ -70,44 +97,57 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
     with open(results_path, "r") as f:
         results = json.load(f)
 
-    # 发现 results 中实际存在的 distance_* 方法
-    result_keys = set()
-    for res in results.values():
-        for k in res:
-            if k.startswith("distance_"):
-                result_keys.add(k)
-    method_names = sorted(k.removeprefix("distance_") for k in result_keys)
+    method_names = _collect_method_names(results)
 
     records = []
     for name, res in results.items():
         gt_path = os.path.join(dataset_dir, name + ".json")
         if not os.path.exists(gt_path):
             continue
-        with open(gt_path, "r") as f:
-            gt = json.load(f)
 
-        if not gt.get("valid", False):
+        gt_by_id = _load_gt_as_tags_dict(gt_path)
+        if not gt_by_id:
             continue
 
-        Z_gt_eucl = gt["pose_world"]["distance_euclidean_m"]
-        Z_gt_depth = gt["pose_world"].get("distance_depth_m", Z_gt_eucl)
-        edge_px = gt["projection"]["avg_edge_px"]
+        tags = res.get("tags", [])
+        if not tags:
+            # No tag detected — record one failed entry per GT tag
+            for tid, gt_tag in gt_by_id.items():
+                rec = {
+                    "name": f"{name}/tag{tid}",
+                    "tag_id": tid,
+                    "Z_gt_eucl": gt_tag["pose_world"]["distance_euclidean_m"],
+                    "Z_gt_depth": gt_tag["pose_world"].get("distance_depth_m",
+                                                           gt_tag["pose_world"]["distance_euclidean_m"]),
+                    "edge_px": gt_tag["projection"]["avg_edge_px"],
+                    "detected": False,
+                }
+                for m in method_names:
+                    rec[f"err_{m}_rel"] = None
+                records.append(rec)
+            continue
 
-        rec = {
-            "name": name,
-            "Z_gt_eucl": Z_gt_eucl,
-            "Z_gt_depth": Z_gt_depth,
-            "edge_px": edge_px,
-        }
+        for tag_result in tags:
+            tid = tag_result["tag_id"]
+            gt_tag = gt_by_id.get(tid)
+            if gt_tag is None:
+                continue
 
-        if not res.get("detected", False):
-            rec["detected"] = False
+            Z_gt_eucl = gt_tag["pose_world"]["distance_euclidean_m"]
+            Z_gt_depth = gt_tag["pose_world"].get("distance_depth_m", Z_gt_eucl)
+            edge_px = gt_tag["projection"]["avg_edge_px"]
+
+            rec = {
+                "name": f"{name}/tag{tid}",
+                "tag_id": tid,
+                "Z_gt_eucl": Z_gt_eucl,
+                "Z_gt_depth": Z_gt_depth,
+                "edge_px": edge_px,
+                "detected": True,
+            }
+
             for m in method_names:
-                rec[f"err_{m}_rel"] = None
-        else:
-            rec["detected"] = True
-            for m in method_names:
-                Z_m = res.get(f"distance_{m}")
+                Z_m = tag_result.get(f"distance_{m}")
                 gt_type = METHODS.get(m, {}).get("gt", "eucl") if m in METHODS else "eucl"
                 Z_gt = Z_gt_eucl if gt_type == "eucl" else Z_gt_depth
 
@@ -118,12 +158,12 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
                 else:
                     rec[f"err_{m}_rel"] = None
 
-            # 6DOF 位姿评估: 收集旋转和平移数据
-            gt_rvec = gt.get("rotation_cam", {}).get("rvec")
-            gt_orient = gt.get("pose_world", {}).get("orientation_deg")
+            # 6DOF pose evaluation
+            gt_rvec = gt_tag.get("rotation_cam", {}).get("rvec")
+            gt_orient = gt_tag.get("pose_world", {}).get("orientation_deg")
             for m in method_names:
-                rvec_m = res.get(f"rvec_{m}")
-                tvec_m = res.get(f"tvec_{m}")
+                rvec_m = tag_result.get(f"rvec_{m}")
+                tvec_m = tag_result.get(f"tvec_{m}")
                 if rvec_m is not None and gt_rvec is not None:
                     rec[f"rvec_{m}"] = rvec_m
                     rec[f"tvec_{m}"] = tvec_m
@@ -134,7 +174,7 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
                         rec[f"t_err_{m}"] = _translation_component_errors(
                             tvec_m, gt_orient)
 
-        records.append(rec)
+            records.append(rec)
 
     # ── 统计 ──────────────────────────────────────────────
     detected = [r for r in records if r["detected"]]

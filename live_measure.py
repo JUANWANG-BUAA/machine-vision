@@ -237,6 +237,8 @@ def main():
     last_status = 0.0
     fps = 0.0
     fps_counter = FpsCounter()
+    selected_tag_id = None  # None = auto-select closest
+    show_all = False
     method_str = "raw+dist" if args.raw_detect else "undistorted"
 
     # --- headless 模式初始化 ---
@@ -285,6 +287,20 @@ def main():
                         cmd_queue.put(("distance", _stdin_buf))
                         _stdin_buf = ""
                     cmd_queue.put(("save",))
+                elif c.lower() == "a":
+                    cmd_queue.put(("tag_show_all",))
+                elif c.lower() == "d":
+                    if _stdin_buf:
+                        cmd_queue.put(("distance", _stdin_buf))
+                        _stdin_buf = ""
+                    cmd_queue.put(("tag_auto",))
+                elif c.lower() == "t":
+                    if _stdin_buf:
+                        try:
+                            cmd_queue.put(("tag_select", _stdin_buf))
+                        except ValueError:
+                            pass
+                        _stdin_buf = ""
                 elif c in "0123456789.":
                     _stdin_buf += c
                 elif c in ("\x7f", "\x08"):         # Backspace / DEL
@@ -313,14 +329,30 @@ def main():
             proc, K, dist_coeffs = session.prepare(frame, raw_detect=args.raw_detect)
 
             corners, ids = detect_tag(proc, detector=detector, config=cfg)
+            n_tags = len(ids) if ids is not None else 0
 
             raw_dist = corrected_dist = None
             tag_id = None
+            tag_dists = []
 
-            if ids is not None and len(ids) > 0:
-                tag_id = int(ids[0][0])
+            if n_tags > 0:
+                ids_flat = [int(ids[i][0]) for i in range(n_tags)]
+                # Quick distance estimates
+                for i in range(n_tags):
+                    quick = solve_pose_stable([corners[i]], K, tag_size, dist_coeffs,
+                                              flag="HOMOGRAPHY")
+                    tag_dists.append(quick.get("distance_m", float("inf")))
+
+                # Resolve target tag
+                if selected_tag_id is not None and selected_tag_id in ids_flat:
+                    target_idx = ids_flat.index(selected_tag_id)
+                else:
+                    target_idx = int(np.argmin(tag_dists))
+                    selected_tag_id = ids_flat[target_idx]
+
+                tag_id = selected_tag_id
                 pnp_flag = cfg.algorithms.algorithms.get("pnp", {}).get("flags", "IPPE_SQUARE")
-                pnp_result = solve_pose_stable(corners, K, tag_size,
+                pnp_result = solve_pose_stable([corners[target_idx]], K, tag_size,
                                                dist_coeffs=dist_coeffs,
                                                flag=pnp_flag, previous_pose=None)
                 raw_dist = pnp_result["distance_m"]
@@ -362,40 +394,89 @@ def main():
                             _info_line(f"[Distance] {old:.3f} → {current_distance:.3f} m")
                         except (ValueError, TypeError):
                             _info_line(f"[WARN] Invalid distance: '{cmd[1]}'")
+                    elif cmd_type == "tag_select":
+                        try:
+                            tid = int(cmd[1])
+                            if n_tags > 0 and tid in ids_flat:
+                                selected_tag_id = tid
+                                show_all = False
+                                _info_line(f"[Tag] Locked to ID:{tid}")
+                            else:
+                                _info_line(f"[WARN] Tag ID:{tid} not in frame")
+                        except ValueError:
+                            pass
+                    elif cmd_type == "tag_show_all":
+                        show_all = not show_all
+                        if show_all:
+                            selected_tag_id = None
+                        _info_line(f"[Tag] {'ALL' if show_all else 'auto'}")
+                    elif cmd_type == "tag_auto":
+                        selected_tag_id = None
+                        show_all = False
+                        _info_line("[Tag] Auto-select closest")
                     cmd = cmd_queue.get()
 
                 # 状态行：定时刷新
                 if now - last_status >= args.status_interval:
-                    if ids is not None and raw_dist is not None:
-                        dist_str = f"raw={raw_dist:.3f}m"
-                        if use_regression:
-                            dist_str += f"  corr={corrected_dist:.3f}m"
-                        if collect_mode:
-                            dist_str += f"  [GT={current_distance:.3f}m]"
-                        _status_line(f"[Tag:{tag_id}] {dist_str}  |  FPS:{fps:.1f}  |  saved:{saved}")
+                    if n_tags > 0 and raw_dist is not None:
+                        if show_all:
+                            # List all tags
+                            sys.stdout.write(f"\r\033[K{'='*60}\n")
+                            for i in range(n_tags):
+                                tid = ids_flat[i]
+                                d = tag_dists[i]
+                                sys.stdout.write(f"\r\033[K  ID:{tid}  dist={d:.3f}m\n")
+                            sys.stdout.write(f"\r\033[K{'='*60}\n")
+                            sys.stdout.write(f"\r\033[K  FPS:{fps:.1f}  |  saved:{saved}")
+                        else:
+                            dist_str = f"raw={raw_dist:.3f}m"
+                            if use_regression:
+                                dist_str += f"  corr={corrected_dist:.3f}m"
+                            if collect_mode:
+                                dist_str += f"  [GT={current_distance:.3f}m]"
+                            mode_str = f" [{n_tags}t]" if n_tags > 1 else ""
+                            _status_line(f"[Tag:{tag_id}{mode_str}] {dist_str}  |  FPS:{fps:.1f}  |  saved:{saved}")
                     else:
                         hint = "  [GT={:.3f}m]".format(current_distance) if collect_mode else ""
                         _status_line(f"[No tag]{hint}  |  FPS:{fps:.1f}  |  saved:{saved}")
                     last_status = now
 
             else:
-                # --- GUI 模式（原有行为） ---
-                if ids is not None:
-                    cv2.aruco.drawDetectedMarkers(proc, corners, ids)
+                # --- GUI 模式 ---
+                # Draw all tag outlines
+                if n_tags > 0:
+                    for i in range(n_tags):
+                        c = corners[i].reshape(4, 2).astype(np.int32)
+                        cv2.polylines(proc, [c], True, (0, 255, 0), 2)
+                        cv2.putText(proc, f"ID:{int(ids[i][0])}", (c[0][0], c[0][1] - 6),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
 
+                mode_extra = f" [{n_tags}t]" if n_tags > 1 else ""
                 display = draw_overlay(proc, raw_dist or 0, corrected_dist or 0,
-                                       tag_id or 0, fps, ids is not None,
-                                       use_regression, method_str)
+                                       tag_id or 0, fps, n_tags > 0,
+                                       use_regression, method_str + mode_extra)
                 cv2.imshow("Live Distance Measurement", display)
 
                 key = cv2.waitKey(1) & 0xFF
                 if key in (27, ord("q")):
                     break
-                if key == ord("s") and ids is not None:
+                if key == ord("s") and n_tags > 0:
                     path = os.path.join(args.save_dir, f"measure_{saved:03d}_raw{raw_dist:.3f}m.jpg")
                     cv2.imwrite(path, frame)
                     print(f"Saved: {path}")
                     saved += 1
+                elif ord("0") <= key <= ord("9"):
+                    tid = key - ord("0")
+                    if n_tags > 0 and tid in ids_flat:
+                        selected_tag_id = tid
+                        show_all = False
+                elif key in (ord("a"), ord("A")):
+                    show_all = not show_all
+                    if show_all:
+                        selected_tag_id = None
+                elif key in (8, ord("d"), ord("D")):  # Backspace or 'd'
+                    selected_tag_id = None
+                    show_all = False
 
     except KeyboardInterrupt:
         if headless:

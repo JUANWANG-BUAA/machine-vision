@@ -288,31 +288,36 @@ def main():
             continue
 
         result = process_image(image_path, config=config, verbose=False)
-        if not result or not result.get("detected"):
+        tags = result.get("tags", []) if result else []
+        if not result or len(tags) == 0:
             skipped.append((image_path, "tag not detected"))
-            row = {"image": image_path, "true_m": round(true_m, 4), "detected": False}
+            row = {"image": image_path, "true_m": round(true_m, 4),
+                   "tag_id": None, "detected": False}
             rows.append(row)
             continue
 
-        row = {
-            "image": image_path,
-            "true_m": round(true_m, 4),
-            "detected": True,
-            "tag_id": result.get("tag_id"),
-            "reprojection_error": round(result.get("reprojection_error", 0), 3),
-        }
-        for name in config.algorithms.get_enabled():
-            row[f"distance_{name}"] = result.get(f"distance_{name}")
-            measured = row[f"distance_{name}"]
-            if measured is not None:
-                row[f"error_{name}_m"] = round(measured - true_m, 4)
-                row[f"rel_error_{name}_pct"] = round(abs(measured - true_m) / true_m * 100.0, 2)
-        rows.append(row)
+        for tag_result in tags:
+            tid = tag_result["tag_id"]
+            row = {
+                "image": image_path,
+                "true_m": round(true_m, 4),
+                "detected": True,
+                "tag_id": tid,
+                "reprojection_error": round(tag_result.get("reprojection_error", 0), 3),
+            }
+            for name in config.algorithms.get_enabled():
+                row[f"distance_{name}"] = tag_result.get(f"distance_{name}")
+                measured = row[f"distance_{name}"]
+                if measured is not None:
+                    row[f"error_{name}_m"] = round(measured - true_m, 4)
+                    row[f"rel_error_{name}_pct"] = round(abs(measured - true_m) / true_m * 100.0, 2)
+            rows.append(row)
 
-        if args.verbose:
-            pnp = row.get("distance_pnp")
-            pnp_text = f"{pnp:.4f} m" if pnp is not None else "FAILED"
-            print(f"  {os.path.basename(image_path):24s} true={true_m:.3f} m  pnp={pnp_text}")
+            if args.verbose:
+                pnp = row.get("distance_pnp")
+                pnp_text = f"{pnp:.4f} m" if pnp is not None else "FAILED"
+                tag_label = f"id:{tid}" if len(tags) > 1 else ""
+                print(f"  {os.path.basename(image_path):24s} true={true_m:.3f} m  pnp={pnp_text}  {tag_label}")
 
     methods = config.algorithms.get_enabled()
     summary_rows = []

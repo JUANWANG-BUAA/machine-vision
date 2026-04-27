@@ -20,79 +20,83 @@ CORNER_COLORS = [
     (0, 255, 0),     # BR - green
     (255, 0, 255),   # BL - magenta
 ]
+TAG_COLORS = [(0, 255, 0), (255, 255, 0), (0, 255, 255),
+              (255, 0, 255), (200, 200, 200), (255, 128, 0)]
 
 
-def draw_corners(img, corners_2d):
+def draw_corners(img, corners_2d, color=None):
     """画四角点 + 标签 + 连线"""
     pts = corners_2d.astype(np.int32)
     for i in range(4):
         pt = tuple(pts[i])
-        color = CORNER_COLORS[i]
-        cv2.circle(img, pt, 8, color, -1)
+        c = color if color else CORNER_COLORS[i]
+        cv2.circle(img, pt, 8, c, -1)
         cv2.circle(img, pt, 8, (255, 255, 255), 2)
         cv2.putText(img, f"{CORNER_LABELS[i]}({corners_2d[i][0]:.0f},{corners_2d[i][1]:.0f})",
-                    (pt[0] + 12, pt[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
+                    (pt[0] + 12, pt[1] - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.5, c, 2)
     # 连线
+    edge_color = color if color else (0, 255, 255)
     for i in range(4):
-        cv2.line(img, tuple(pts[i]), tuple(pts[(i+1) % 4]), (0, 255, 255), 2)
+        cv2.line(img, tuple(pts[i]), tuple(pts[(i+1) % 4]), edge_color, 2)
 
 
-def draw_edge_lengths(img, corners_2d):
+def draw_edge_lengths(img, corners_2d, color=None):
     """在每条边中点标注像素长度"""
+    c = color if color else (255, 255, 255)
     for i in range(4):
         p1 = corners_2d[i]
         p2 = corners_2d[(i+1) % 4]
         mid = ((p1 + p2) / 2).astype(int)
         length = np.linalg.norm(p1 - p2)
         cv2.putText(img, f"{length:.0f}px", tuple(mid),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 2)
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, c, 2)
 
 
-def draw_center(img, corners_2d):
+def draw_center(img, corners_2d, color=None):
     """画标签中心"""
+    c = color if color else (0, 255, 0)
     center = np.mean(corners_2d, axis=0).astype(int)
-    cv2.drawMarker(img, tuple(center), (0, 255, 0), cv2.MARKER_CROSS, 20, 2)
+    cv2.drawMarker(img, tuple(center), c, cv2.MARKER_CROSS, 20, 2)
     cv2.putText(img, f"center({center[0]},{center[1]})", (center[0]+15, center[1]-10),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, c, 2)
     return center
 
 
-def draw_axes(img, rvec, tvec, K, length=0.08):
+def draw_axes(img, rvec, tvec, K, length=0.08, color=None):
     """PnP 解出的坐标系: X-red, Y-green, Z-blue"""
     axis_pts = np.float64([[0,0,0], [length,0,0], [0,length,0], [0,0,length]])
     img_pts, _ = cv2.projectPoints(axis_pts, rvec, tvec, K, None)
     img_pts = img_pts.reshape(-1, 2).astype(int)
     origin = tuple(img_pts[0])
-    cv2.arrowedLine(img, origin, tuple(img_pts[1]), (0, 0, 255), 3, tipLength=0.12)
-    cv2.arrowedLine(img, origin, tuple(img_pts[2]), (0, 255, 0), 3, tipLength=0.12)
-    cv2.arrowedLine(img, origin, tuple(img_pts[3]), (255, 0, 0), 3, tipLength=0.12)
-    cv2.putText(img, "X", tuple(img_pts[1]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0,0,255), 2)
-    cv2.putText(img, "Y", tuple(img_pts[2]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0,255,0), 2)
-    cv2.putText(img, "Z", tuple(img_pts[3]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255,0,0), 2)
+    x_color = color if color else (0, 0, 255)
+    y_color = color if color else (0, 255, 0)
+    z_color = color if color else (255, 0, 0)
+    cv2.arrowedLine(img, origin, tuple(img_pts[1]), x_color, 3, tipLength=0.12)
+    cv2.arrowedLine(img, origin, tuple(img_pts[2]), y_color, 3, tipLength=0.12)
+    cv2.arrowedLine(img, origin, tuple(img_pts[3]), z_color, 3, tipLength=0.12)
+    cv2.putText(img, "X", tuple(img_pts[1]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, x_color, 2)
+    cv2.putText(img, "Y", tuple(img_pts[2]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, y_color, 2)
+    cv2.putText(img, "Z", tuple(img_pts[3]), cv2.FONT_HERSHEY_SIMPLEX, 0.6, z_color, 2)
 
 
-def draw_info_panel(img, method_results, gt_eucl=None, gt_depth=None):
-    """左上角信息面板，动态显示所有算法结果"""
+def draw_info_panel(img, intermediate, image_size, config):
+    """左上角信息面板，显示每个 tag 的算法结果"""
     x0, y0, dy = 15, 30, 28
     font = cv2.FONT_HERSHEY_SIMPLEX
-    scale = 0.6
+    scale = 0.55
     thick = 2
 
     lines = []
-    for mr in method_results:
-        name = mr["name"]
-        dist = mr["distance"]
-        err = mr.get("err")
-        dist_str = f"{dist:.4f} m" if dist is not None else "FAILED"
-        color = (0, 255, 255) if dist is not None else (0, 0, 255)
-        lines.append((f"[{name}] = {dist_str}", color))
-        if err is not None:
-            lines.append((f"  err = {err:.2f}%", (0, 200, 255)))
+    for tag_data in intermediate.get("tags", []):
+        tid = tag_data["tag_id"]
+        lines.append((f"--- Tag ID:{tid} ---", TAG_COLORS[tid % len(TAG_COLORS)]))
+        gt_eucl = tag_data.get("gt_eucl")
+        gt_depth = tag_data.get("gt_depth")
+        if gt_eucl is not None:
+            lines.append((f"  GT Eucl={gt_eucl:.4f}m  Depth={gt_depth:.4f}m", (200, 200, 200)))
 
-    if gt_eucl is not None:
-        lines.append((f"GT Eucl  = {gt_eucl:.4f} m", (180, 180, 180)))
-    if gt_depth is not None:
-        lines.append((f"GT Depth = {gt_depth:.4f} m", (180, 180, 180)))
+    if not lines:
+        return
 
     h_panel = len(lines) * dy + 10
     overlay = img.copy()
@@ -139,7 +143,7 @@ def draw_tag_grid(img, corners_2d, tag_img, image_size):
 
 
 def process_one(image_path, gt_path, tag_img, config):
-    """处理单张图片，返回 (annotated_image, intermediate_dict)"""
+    """Process single image — draw all detected tags on one canvas."""
     img = cv2.imread(image_path)
     if img is None:
         return None, None
@@ -150,7 +154,6 @@ def process_one(image_path, gt_path, tag_img, config):
     K = config.camera.K
     tag_size = config.tag.size
 
-    # 检测
     corners, ids = detect_tag(img, config=config)
     detected = ids is not None and len(ids) > 0
 
@@ -158,95 +161,80 @@ def process_one(image_path, gt_path, tag_img, config):
         "file": os.path.basename(image_path),
         "image_size": [W, H],
         "detected": detected,
+        "tags": [],
     }
 
-    # 被拒绝区域
+    # Rejected regions
     draw_rejected(img, gray, config)
 
     if not detected:
         cv2.putText(img, "NO TAG DETECTED", (W//2-200, H//2),
                     cv2.FONT_HERSHEY_SIMPLEX, 1.5, (0, 0, 255), 3)
-        intermediate["tag_id"] = None
-        intermediate["corners"] = None
         return img, intermediate
 
-    c = corners[0].reshape(4, 2)
-    intermediate["tag_id"] = int(ids[0][0])
-    intermediate["corners"] = c.tolist()
-
-    # 边长
-    edge_lens = [float(np.linalg.norm(c[i] - c[(i+1)%4])) for i in range(4)]
-    w_avg = float(np.mean(edge_lens))
-    intermediate["edge_lens_px"] = edge_lens
-    intermediate["avg_edge_px"] = w_avg
-
-    # 标签中心
-    center = np.mean(c, axis=0)
-    intermediate["center_px"] = center.tolist()
-
-    # 加载 Ground truth
-    gt_eucl = None
-    gt_depth = None
-    gt_corners = None
+    # Load GT (single-tag or multi-tag format)
+    gt_by_id = {}
     if os.path.exists(gt_path):
         with open(gt_path, "r") as f:
             gt_raw = json.load(f)
-        gt_eucl = gt_raw["pose_world"]["distance_euclidean_m"]
-        gt_depth = gt_raw["pose_world"].get("distance_depth_m", gt_eucl)
-        gt_corners = gt_raw["projection"]["corners_2d"]
-        intermediate["gt_eucl"] = gt_eucl
-        intermediate["gt_depth"] = gt_depth
+        if "tags" in gt_raw:
+            for tag_gt in gt_raw["tags"]:
+                gt_by_id[tag_gt["tag_id"]] = tag_gt
+        else:
+            gt_by_id[0] = gt_raw
 
-    # 遍历所有已注册算法
-    method_results = []
-    rvec_for_axes = None
-    tvec_for_axes = None
+    for tag_idx in range(len(ids)):
+        tag_corners = [corners[tag_idx]]
+        tid = int(ids[tag_idx][0])
+        c = corners[tag_idx].reshape(4, 2)
+        color = TAG_COLORS[tag_idx % len(TAG_COLORS)]
 
-    for method_name in config.algorithms.get_enabled():
-        if method_name not in METHODS:
-            continue
-        method_info = METHODS[method_name]
-        mr = method_info["fn"](corners, K, tag_size)
-        dist = mr["distance_m"]
-        intermediate[f"distance_{method_name}"] = dist
+        # Corner + ID label
+        draw_corners(img, c, color=color)
+        cv2.putText(img, f"ID:{tid}", (int(c[0][0]), int(c[0][1]) - 8),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2, cv2.LINE_AA)
 
-        # 保存第一个可用的位姿用于画坐标轴
-        if rvec_for_axes is None and mr.get("rvec") is not None:
-            rvec_for_axes = np.array(mr["rvec"], dtype=np.float64).reshape(3, 1)
-            tvec_for_axes = np.array(mr["tvec"], dtype=np.float64).reshape(3, 1)
-            intermediate["rvec"] = mr["rvec"]
-            intermediate["tvec"] = mr["tvec"]
+        # Edge lengths
+        edge_lens = [float(np.linalg.norm(c[i] - c[(i+1)%4])) for i in range(4)]
+        draw_edge_lengths(img, c, color=color)
 
-        # 计算误差
-        gt_type = method_info.get("gt", "eucl")
-        gt_val = gt_eucl if gt_type == "eucl" else gt_depth
-        err = None
-        if dist is not None and gt_val is not None and gt_val > 0:
-            err = abs(dist - gt_val) / gt_val * 100
-        intermediate[f"err_{method_name}"] = err
+        # GT corners (if available)
+        gt_tag = gt_by_id.get(tid)
+        gt_eucl = gt_depth = None
+        if gt_tag:
+            gt_corners = gt_tag.get("projection", {}).get("corners_2d")
+            gt_eucl = gt_tag["pose_world"]["distance_euclidean_m"]
+            gt_depth = gt_tag["pose_world"].get("distance_depth_m", gt_eucl)
+            if gt_corners:
+                gt_pts = np.array(gt_corners, dtype=np.int32)
+                for i in range(4):
+                    cv2.line(img, tuple(gt_pts[i]), tuple(gt_pts[(i+1)%4]),
+                             (120, 120, 120), 1, cv2.LINE_AA)
 
-        method_results.append({
-            "name": method_name,
-            "distance": dist,
-            "err": err,
+        # Run algorithms for this tag, get pose for axes
+        rvec_for_axes = tvec_for_axes = None
+        for method_name in config.algorithms.get_enabled():
+            if method_name not in METHODS:
+                continue
+            method_info = METHODS[method_name]
+            mr = method_info["fn"](tag_corners, K, tag_size)
+            if rvec_for_axes is None and mr.get("rvec") is not None:
+                rvec_for_axes = np.array(mr["rvec"], dtype=np.float64).reshape(3, 1)
+                tvec_for_axes = np.array(mr["tvec"], dtype=np.float64).reshape(3, 1)
+
+        # Draw 3D axes for this tag
+        if rvec_for_axes is not None:
+            draw_axes(img, rvec_for_axes, tvec_for_axes, K, color=color)
+
+        intermediate["tags"].append({
+            "tag_id": tid,
+            "corners": c.tolist(),
+            "edge_lens_px": edge_lens,
+            "gt_eucl": gt_eucl,
+            "gt_depth": gt_depth,
         })
 
-    # ── 绘制 ─────────────────────────────────────
-    if gt_corners:
-        gt_pts = np.array(gt_corners, dtype=np.int32)
-        for i in range(4):
-            cv2.line(img, tuple(gt_pts[i]), tuple(gt_pts[(i+1)%4]), (120,120,120), 1, cv2.LINE_AA)
-
-    draw_tag_grid(img, c, tag_img, image_size)
-    draw_corners(img, c)
-    draw_edge_lengths(img, c)
-    draw_center(img, c)
-
-    if rvec_for_axes is not None:
-        draw_axes(img, rvec_for_axes, tvec_for_axes, config.camera.K)
-
-    draw_info_panel(img, method_results, gt_eucl=gt_eucl, gt_depth=gt_depth)
-
+    draw_info_panel(img, intermediate, image_size, config)
     return img, intermediate
 
 

@@ -184,36 +184,40 @@ def main():
         true_m = parse_distance_from_name(path)
 
         result = process_image(path, config=config, verbose=False)
-        if not result or not result.get("detected"):
+        tags = result.get("tags", []) if result else []
+        if not result or len(tags) == 0:
             print(f"  {name:<24s}  {'--':>6s}  no detection")
             rows.append({"image": name, "detected": False})
             continue
 
-        dist_pnp = result.get("distance_pnp")
-        rvec = result.get("rvec_pnp")
-        tvec = result.get("tvec_pnp")
+        for tag_result in tags:
+            tid = tag_result["tag_id"]
+            dist_pnp = tag_result.get("distance_pnp")
+            rvec = tag_result.get("rvec_pnp")
+            tvec = tag_result.get("tvec_pnp")
 
-        if dist_pnp is None or rvec is None or tvec is None:
+            if dist_pnp is None or rvec is None or tvec is None:
+                true_s = f"{true_m:.3f}" if true_m is not None else " N/A"
+                print(f"  {name:<24s} {true_s:>6s}  PnP failed  id:{tid}")
+                continue
+
+            tx, ty, tz = tvec
+            rot_deg, rot_axis, droll, dpitch, dyaw = rvec_info(rvec)
             true_s = f"{true_m:.3f}" if true_m is not None else " N/A"
-            print(f"  {name:<24s} {true_s:>6s}  PnP failed")
-            continue
+            print(f"  {name:<24s} {true_s:>6s} {dist_pnp:>8.4f} {tx:>8.3f} {ty:>8.3f} {tz:>8.3f}"
+                  f"  {droll:>6.1f}  {dpitch:>6.1f}  {dyaw:>6.1f}  id:{tid}")
 
-        tx, ty, tz = tvec
-        rot_deg, rot_axis, droll, dpitch, dyaw = rvec_info(rvec)
-        true_s = f"{true_m:.3f}" if true_m is not None else " N/A"
-        print(f"  {name:<24s} {true_s:>6s} {dist_pnp:>8.4f} {tx:>8.3f} {ty:>8.3f} {tz:>8.3f}"
-              f"  {droll:>6.1f}  {dpitch:>6.1f}  {dyaw:>6.1f}")
-
-        rows.append({
-            "image": name,
-            "true_distance_m": true_m,
-            "pnp_distance_m": round(dist_pnp, 4),
-            "tvec_m": {"tx": round(tx, 4), "ty": round(ty, 4), "tz": round(tz, 4)},
-            "rotation_deg": round(rot_deg, 2),
-            "rotation_axis": [round(v, 4) for v in rot_axis.tolist()],
-            "deviation_from_front_deg": {"roll": round(droll, 2), "pitch": round(dpitch, 2), "yaw": round(dyaw, 2)},
-            "detected": True,
-        })
+            rows.append({
+                "image": name,
+                "tag_id": tid,
+                "true_distance_m": true_m,
+                "pnp_distance_m": round(dist_pnp, 4),
+                "tvec_m": {"tx": round(tx, 4), "ty": round(ty, 4), "tz": round(tz, 4)},
+                "rotation_deg": round(rot_deg, 2),
+                "rotation_axis": [round(v, 4) for v in rot_axis.tolist()],
+                "deviation_from_front_deg": {"roll": round(droll, 2), "pitch": round(dpitch, 2), "yaw": round(dyaw, 2)},
+                "detected": True,
+            })
 
     os.makedirs(os.path.dirname(args.output), exist_ok=True)
     with open(args.output, "w") as f:
