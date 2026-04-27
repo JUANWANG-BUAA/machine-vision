@@ -98,9 +98,11 @@ def process_image(image_path, config=None, verbose=False):
     tag_size = config.tag.size
     detector = create_detector(config)
 
-    # Reset ROI tracker to avoid state leaking from previous calls
-    from vision.detector import _roi_tracker
+    # Reset ROI trackers: batch images are independent — always full-frame
+    from vision.detector import _roi_tracker, _multi_roi_tracker
     _roi_tracker.reset()
+    _multi_roi_tracker.reset()
+    _multi_roi_tracker.force_full_frame()
 
     corners, ids = detect_tag(img, detector=detector, config=config)
     if ids is None or len(ids) == 0:

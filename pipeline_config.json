@@ -23,7 +23,11 @@
         "preprocess": "none",
         "roi": {
             "enabled": true,
-            "size": 500
+            "size": 500,
+            "multi_mode": "adaptive",
+            "union_area_threshold": 0.6,
+            "full_frame_interval": 30,
+            "prediction_alpha": 0.7
         },
         "refine_corners": false,
         "max_refine_iterations": 3,
