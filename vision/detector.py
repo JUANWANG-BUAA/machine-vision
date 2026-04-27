@@ -152,15 +152,16 @@ class MultiRoiTracker:
             return []
 
         if n == 1:
-            # Degenerate: single tag → simple square ROI
+            # Single tag: ROI large enough to contain the tag + quiet zone
             _, state = next(iter(self.tags.items()))
-            return [_square_roi(state["cx"], state["cy"], roi_size, w, h)]
+            half = max(roi_size // 2, int(state["size_px"] * 1.2))
+            return [_square_roi(state["cx"], state["cy"], half * 2, w, h)]
 
         # Multi-tag: compute union bounding box
         all_cx = [s["cx"] for s in self.tags.values()]
         all_cy = [s["cy"] for s in self.tags.values()]
         max_sz = max(s["size_px"] for s in self.tags.values())
-        pad = max_sz * 1.2  # 120% of largest tag for padding
+        pad = max_sz * 1.5  # 150% of largest tag for padding + quiet zone
 
         min_x = max(0, int(min(all_cx) - pad))
         max_x = min(w, int(max(all_cx) + pad))
@@ -176,10 +177,9 @@ class MultiRoiTracker:
             self.mode = "per_tag"
             rois = []
             for tid, state in self.tags.items():
-                # ROI proportional to tag size, bounded by [roi_size/3, roi_size]
-                margin = max(int(state["size_px"] * 1.5), roi_size // 3)
-                margin = min(margin, roi_size)
-                rois.append(_square_roi(state["cx"], state["cy"], margin, w, h))
+                # ROI proportional to tag size, at least roi_size//2 half-width
+                half = max(roi_size // 2, int(state["size_px"] * 1.2))
+                rois.append(_square_roi(state["cx"], state["cy"], half * 2, w, h))
             return rois
 
     def check_completeness(self, detected_ids):
