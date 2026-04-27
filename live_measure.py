@@ -417,6 +417,7 @@ def main():
                     cmd = cmd_queue.get()
 
                 # 状态行：定时刷新
+                now = time.time()
                 if now - last_status >= args.status_interval:
                     if n_tags > 0 and raw_dist is not None:
                         if show_all:
