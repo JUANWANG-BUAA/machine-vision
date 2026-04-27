@@ -34,6 +34,9 @@ from vision.camera import CameraSession, FpsCounter, open_camera
 from vision.detector import create_detector, detect_tag
 from vision.pnp import solve_pose_stable
 
+TAG_COLORS = [(0, 255, 0), (255, 255, 0), (0, 255, 255),
+              (255, 0, 255), (255, 128, 0), (128, 255, 0)]
+
 # Unix-only imports for headless mode
 try:
     import select
@@ -448,9 +451,11 @@ def main():
                 if n_tags > 0:
                     for i in range(n_tags):
                         c = corners[i].reshape(4, 2).astype(np.int32)
-                        cv2.polylines(proc, [c], True, (0, 255, 0), 2)
-                        cv2.putText(proc, f"ID:{int(ids[i][0])}", (c[0][0], c[0][1] - 6),
-                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+                        tid = int(ids[i][0])
+                        color = TAG_COLORS[tid % len(TAG_COLORS)]
+                        cv2.polylines(proc, [c], True, color, 2)
+                        cv2.putText(proc, f"ID:{tid}", (c[0][0], c[0][1] - 6),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
 
                 mode_extra = f" [{n_tags}t]" if n_tags > 1 else ""
                 display = draw_overlay(proc, raw_dist or 0, corrected_dist or 0,

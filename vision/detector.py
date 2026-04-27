@@ -131,12 +131,7 @@ class MultiRoiTracker:
 
         self.tags = new_tags
 
-        if self._pending_full:
-            self.mode = "full"
-            self._pending_full = False
-        elif self.frame_count % self.full_frame_interval == 0:
-            self.mode = "full"
-        elif len(self.tags) == 0:
+        if len(self.tags) == 0:
             self.mode = "full"
         elif self.mode == "full":
             # Transition from full-frame → ROI-based (mode refined by get_rois)
@@ -327,10 +322,15 @@ def _detect_multi_roi(image, cfg, detect_fn):
     """Multi-ROI dispatch: full, union, or per_tag based on tracker mode."""
     global _multi_roi_tracker
     _sync_multi_tracker(cfg)
-    roi_cfg = getattr(cfg.detection, "roi", {})
-    roi_size = roi_cfg.get("size", 500)
 
     tracker = _multi_roi_tracker
+
+    # ── Mode decision (BEFORE detection — ensures recovery from failures) ─
+    if tracker._pending_full:
+        tracker.mode = "full"
+        tracker._pending_full = False
+    elif tracker.frame_count > 0 and tracker.frame_count % tracker.full_frame_interval == 0:
+        tracker.mode = "full"
 
     if tracker.mode == "full":
         # Full-frame scan → build initial tag states

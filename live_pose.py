@@ -24,6 +24,9 @@ from vision.pnp import (
     solve_pose_stable,
 )
 
+TAG_COLORS = [(0, 255, 0), (255, 255, 0), (0, 255, 255),
+              (255, 0, 255), (255, 128, 0), (128, 255, 0)]
+
 
 def build_parser():
     parser = argparse.ArgumentParser(description="Live AprilTag pose preview")
@@ -113,9 +116,10 @@ def main():
                 for i in range(n_tags):
                     c = corners[i].reshape(4, 2).astype(np.int32)
                     tid = ids_flat[i]
-                    cv2.polylines(display, [c], True, (0, 255, 0), 2)
+                    color = TAG_COLORS[tid % len(TAG_COLORS)]
+                    cv2.polylines(display, [c], True, color, 2)
                     cv2.putText(display, f"ID:{tid}", (c[0][0], c[0][1] - 6),
-                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2)
 
                 for i in draw_indices:
                     tag_res = solve_pose_stable([corners[i]], K, tag_size, dist_coeffs,
