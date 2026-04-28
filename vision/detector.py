@@ -296,7 +296,7 @@ def detect_tag(image, detector=None, config=None, session=None):
 
     Args:
         image: BGR image to detect tags in.
-        detector: raw detector object (optional, for backward compat).
+        detector: raw detector object, OR DetectionSession (backward compat).
         config: Config object (optional).
         session: DetectionSession (optional). When provided, uses session's
                  ROI tracker instances instead of module-level singletons.
@@ -305,6 +305,14 @@ def detect_tag(image, detector=None, config=None, session=None):
         (corners, ids) tuple.
     """
     cfg = config or get_config()
+
+    # Unwrap DetectionSession if passed as 'detector' (backward compat with
+    # callers that predate the DetectionSession API).
+    if isinstance(detector, DetectionSession):
+        if session is None:
+            session = detector
+        detector = detector.detector
+
     det_type = getattr(cfg.detection, "type", "aruco")
     if det_type not in DETECTORS:
         raise ValueError(

@@ -122,6 +122,7 @@ def solve_pose_homography(corners, K, tag_size, dist_coeffs=None, **_):
         fallback = solve_tag_pnp(corners, K, tag_size, dist_coeffs=dist_coeffs,
                                  flags="ITERATIVE")
         if fallback["distance_m"] is not None:
+            fallback["quat"] = rvec_to_quat(np.array(fallback["rvec"])).tolist()
             return fallback
     # Fallback failed or error within tolerance — return homography result
     q = rvec_to_quat(rvec)

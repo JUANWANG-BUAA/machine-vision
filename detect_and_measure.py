@@ -96,9 +96,9 @@ def process_image(image_path, config=None, verbose=False):
         K = config.camera.K
 
     tag_size = config.tag.size
-    session = create_detector(config)
+    det_session = create_detector(config)
 
-    corners, ids = detect_tag(img, session=session, config=config)
+    corners, ids = detect_tag(img, session=det_session, config=config)
     if ids is None or len(ids) == 0:
         if verbose:
             print("    [FAIL] No AprilTag detected")

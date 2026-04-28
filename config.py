@@ -325,7 +325,6 @@ def reload_config(config_path):
 # ── 向后兼容的直接导出（懒加载，避免 import 时触发文件 IO）──
 
 _legacy_cache = None
-_legacy_exports = {}
 
 
 def __getattr__(name):
@@ -334,7 +333,7 @@ def __getattr__(name):
     if name not in _allowed:
         raise AttributeError(f"module 'config' has no attribute '{name}'")
 
-    global _legacy_cache, _legacy_exports
+    global _legacy_cache
     if _legacy_cache is None:
         cfg = get_config()
         cam = cfg.camera
