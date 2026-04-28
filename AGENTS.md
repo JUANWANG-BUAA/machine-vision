@@ -22,8 +22,8 @@
   - `opencv-python>=4.8.0`（AprilTag/ArUco 检测、PnP、标定、图像处理）
   - `numpy>=1.24.0`
 - **无构建系统**：纯脚本项目，无需编译、打包或安装。直接 `python <脚本.py>` 运行。
-- **无正式测试框架**：未配置 pytest/unittest，验证依赖手动运行脚本。
-- **无包管理配置文件**：没有 `pyproject.toml`、`setup.py` 或 `setup.cfg`，仅有 `requirements.txt`。
+- **测试框架**：pytest（`pyproject.toml` 中配置），9 个 sanity tests 在 `tests/` 目录。
+- **包管理**：`pyproject.toml` 配置 ruff lint + pytest，`requirements.txt` 管理依赖。
 
 安装依赖：
 ```bash
@@ -38,6 +38,7 @@ pip install -r requirements.txt
 project/machine-vision/
 ├── pipeline_config.json      # 唯一配置文件（所有参数的单一真相源）
 ├── config.py                 # 类型安全的配置加载器 + 全局缓存单例 get_config()
+├── pyproject.toml            # 项目元数据 + ruff/pytest 配置
 ├── requirements.txt          # 依赖清单
 │
 ├── run_pipeline.py           # 一键 orchestrator：gen → detect → eval → visualize
@@ -67,17 +68,24 @@ project/machine-vision/
 │
 ├── vision/                   # 共享视觉算法库（规范源，所有新代码应从此 import）
 │   ├── __init__.py
-│   ├── detector.py           # 检测器注册表、创建、预处理滤波
-│   ├── geometry.py           # 标签 3D 角点、四元数运算、dist_coeffs 标准化
-│   ├── pnp.py                # PnP 求解、抗跳变 temporal hold、重投影误差、四元数/欧拉角转换、PoseSmoother
+│   ├── detector.py           # 检测器注册表（DETECTORS）、create_detector()→DetectionSession、detect_tag()
+│   ├── roi.py                # RoiTracker、MultiRoiTracker、DetectionSession（检测器+tracker 实例绑定）
+│   ├── geometry.py           # 标签 3D 角点、四元数运算、dist_coeffs 标准化、rotation_to_euler_deg()
+│   ├── pnp.py                # PnP 求解、solve_pose_homography(DLT+Faugeras+回退)、solve_pose_stable(IPPE_SQUARE+temporal hold+held_count 恢复)、PoseSmoother
 │   ├── camera.py             # 打开摄像头、UndistortCache（缓存 remap 表）
 │   └── drawing.py            # 文字叠加、3D 坐标轴绘制
+
+├── _console.py               # ensure_utf8_stdout() — Windows 中文编码修复（幂等）
 │
 ├── camera_profiles/          # 相机标定 JSON 文件
 │   ├── cam_1920x1080.json    # 当前默认标定文件
 │   ├── camera1_1280x720.json # 1280×720 标定
 │   └── ...                   # 多个带后缀变体（filtered/fixed_aspect/zero_tangent/refined/rational）
 │
+├── tests/                    # pytest sanity tests
+│   ├── test_geometry.py      # euler 往返、quat 往返、归一化
+│   └── test_pnp.py           # PnP 完美角点、homography 畸变
+
 ├── docs/                     # 设计文档
 │   ├── cnn-pose-estimation-design.md
 │   └── rpi4-apriltag-optimization-design.md
@@ -231,19 +239,19 @@ python eval_6dof.py --profile camera_profiles/cam_1920x1080.json
 
 ## 测试与验证指南
 
-未配置 pytest/unittest。验证变更的标准流程：
-
 ```bash
-# 1. 单图快速检查（正面基线 + 倾斜考验）
+# 单元测试（9 个 sanity tests）
+python -m pytest tests/ -v
+
+# 单图快速检查（正面基线 + 倾斜考验）
 python measure.py --image data/images/test_000.png
 python measure.py --image data/images/test_003.png
 
-# 2. 完整管线验证
-python dataset_gen.py
+# 完整管线验证
 python detect_and_measure.py
 python eval.py
 
-# 3. 调试图检查
+# 调试图检查
 python visualize.py --max-images 10
 ```
 
@@ -365,15 +373,16 @@ def apply_my_noise(img, config=None, rng=None):
 | 文件 | 职责 |
 |------|------|
 | `config.py` | 全局配置单例。导出 `get_config()`、`reload_config()`，以及向后兼容的 `K`、`IMAGE_W`、`IMAGE_H`、`TAG_SIZE`、`TAG_FAMILY`。 |
-| `measure.py` | **算法注册表**。内置 `pixel_ratio`、`pixel_ratio_corrected`、`pnp`。 |
+| `measure.py` | **算法注册表**。内置 `pixel_ratio`、`baseline_geom_mean`（实验对照组）、`pnp`、`homography`。 |
 | `detect_and_measure.py` | 核心 `process_image(image_path)` 函数，被多个评估脚本复用。 |
 | `camera_profile.py` | `CameraProfile` 数据类，JSON 序列化/反序列化，支持分辨率缩放。不依赖 cv2。 |
 | `sim/simulator.py` | `simulate()` 输出 PNG + JSON 真值。JSON 格式见 README/CLAUDE.md。 |
 | `sim/noise.py` | `degrade()` 按 `degradation` 配置施加 5 阶段退化。 |
-| `vision/pnp.py` | `solve_tag_pnp()` 标准 PnP；`solve_pose_stable()` 带 IPPE_SQUARE 候选筛选 + temporal hold；`PoseSmoother` 四元数 SLERP 平滑。 |
+| `vision/pnp.py` | `solve_tag_pnp()` 标准 PnP；`solve_pose_stable()` 带 IPPE_SQUARE 候选筛选 + temporal hold + `held_count` 恢复路径；`solve_pose_homography()` DLT+Faugeras+回退；`PoseSmoother` 四元数 LERP 平滑。 |
+| `vision/roi.py` | `RoiTracker`、`MultiRoiTracker`（自适应 union/per_tag 模式）、`DetectionSession`（检测器 + 实例级 tracker，消除全局状态污染）。 |
 | `vision/camera.py` | `UndistortCache.apply()` 缓存 `initUndistortRectifyMap`，避免逐帧重复计算。 |
-| `vision/detector.py` | `DETECTORS` 注册表、`create_detector()`、`detect_tag()`、`preprocess_image()`。 |
-| `vision/geometry.py` | `tag_object_points()`（带缓存）、`dist_coeffs_array()`、四元数运算。 |
+| `vision/detector.py` | `DETECTORS` 注册表、`create_detector()`→`DetectionSession`、`detect_tag()`（兼容旧 API 自动解包）。 |
+| `vision/geometry.py` | `tag_object_points()`（带缓存）、`dist_coeffs_array()`、四元数运算、`rotation_to_euler_deg()`。 |
 | `vision/drawing.py` | `draw_text()`、`draw_axes()` — OpenCV 叠加绘制。 |
 | `calib/capture.py` | 实时棋盘格采集，含 5 项质量检查（模糊度 Laplacian 方差、覆盖范围、亮度、边缘间距、角点检测）。 |
 | `calib/calibrate.py` | `cv2.calibrateCamera()` 封装，支持多种标定 flag。 |

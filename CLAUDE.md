@@ -97,10 +97,15 @@ Dependencies: `opencv-python>=4.8.0`, `numpy>=1.24.0` (see `requirements.txt`). 
 
 ## Development & Testing
 
-No test framework configured. Validate changes with:
 ```bash
-python measure.py --image data/images/test_000.png   # quick single-image check
-python detect_and_measure.py && python eval.py        # full pipeline
+# Run all tests (pytest — 9 sanity tests)
+python -m pytest tests/ -v
+
+# Quick single-image check
+python measure.py --image data/images/test_000.png
+
+# Full pipeline validation
+python detect_and_measure.py && python eval.py
 ```
 
 Use concise imperative commit subjects (e.g., `Add PnP solver configuration`). Include commands run and note any generated data updates. Keep regenerated datasets out of commits unless the PR specifically changes them.
@@ -126,6 +131,7 @@ Every script supports `--config <path>` to use a custom config file. Some script
 | `simulator` | validity thresholds, background color |
 | `dataset` | output_dir, sweep definitions |
 | `camera_profile` | path to camera calibration JSON, or `null` to use embedded `camera` params (synthetic mode) |
+| `evaluation` | `scale_bands` — list of `[lo, hi, label]` for stratified error analysis |
 | `pipeline` | input_dir, output_dir, debug_dir |
 
 ### Adding a New Algorithm
@@ -190,20 +196,21 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 
 | Module | Provides |
 |--------|----------|
-| `vision/detector.py` | `create_detector()`, `preprocess_image()`, `detect_tag()` |
-| `vision/geometry.py` | `tag_object_points()`, `dist_coeffs_array()`, quaternion ops (`normalize`, `align`, `lerp`, `angle_deg`) |
-| `vision/pnp.py` | `solve_tag_pnp()`, `solve_pose_stable()` (IPPE_SQUARE + temporal hold), `compute_reprojection_error()`, `rvec_to_quat()` / `quat_to_euler_deg()` |
+| `vision/detector.py` | `create_detector()` → `DetectionSession`, `detect_tag()`, detector registry (`DETECTORS`) |
+| `vision/roi.py` | `RoiTracker`, `MultiRoiTracker`, `DetectionSession` (bundles detector + per-session tracker instances) |
+| `vision/geometry.py` | `tag_object_points()`, `dist_coeffs_array()`, quaternion ops, `rotation_to_euler_deg()` |
+| `vision/pnp.py` | `solve_tag_pnp()`, `solve_pose_homography()` (DLT+Faugeras), `solve_pose_stable()` (IPPE_SQUARE + temporal hold + held_count recovery), `PoseSmoother`, `rvec_to_quat()` / `quat_to_euler_deg()` |
 | `vision/camera.py` | `open_camera()`, `UndistortCache` (cached distortion-remap maps per resolution) |
 | `vision/drawing.py` | `draw_text()`, `draw_axes()` — OpenCV overlay helpers |
 
 `live_pose.py` has been migrated to import from `vision/`. Use `vision/` as the canonical source for new code.
 
-### Anti-Jump Filtering (live_pose.py)
+### Anti-Jump Filtering (live_pose.py & live_measure.py)
 
-`live_pose.py` uses a multi-stage smoothing pipeline:
-1. **PoseSmoother**: exponential moving average of quaternion (SLERP) + tvec (linear)
-2. **Temporal hold** in `solve_pose_stable()`: IPPE_SQUARE returns up to 4 candidate poses; reject candidates whose rotation/translation jumps exceed thresholds, holding previous pose instead
-3. Configurable via CLI: `--smooth-alpha`, `--max-rot-jump`, `--max-trans-jump`
+Both live tools use a multi-stage smoothing pipeline:
+1. **PoseSmoother**: exponential moving average of quaternion (LERP) + tvec (linear)
+2. **Temporal hold** in `solve_pose_stable()`: IPPE_SQUARE returns up to 4 candidate poses; reject candidates whose rotation/translation jumps exceed thresholds. If all candidates are rejected for `MAX_CONSECUTIVE_HOLD=5` consecutive frames, forces acceptance of the lowest-error candidate (recovery path).
+3. `live_pose.py` configurable via CLI: `--smooth-alpha`, `--max-rot-jump`, `--max-trans-jump`
 
 **Live tool mode selection**: Both `live_pose.py` and `live_measure.py` default to undistorting each frame before detection (higher accuracy). Use `--raw-detect` to skip undistortion and instead pass `dist_coeffs` to the PnP solver — faster but potentially less accurate corner detection.
 
@@ -217,9 +224,9 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 | `sim/noise.py` | Camera degradation pipeline: lens distortion → defocus blur → sensor noise → brightness jitter → JPEG compression. All params from config. |
 | `run_pipeline.py` | One-command pipeline: generate → detect → eval → visualize. Supports `--config`, `--no-degrade`, `--seed`, `--steps`. |
 | `dataset_gen.py` | Generates parametric sweeps from config. Supports `--config`, `--no-degrade`, `--output-dir`. |
-| `detect_and_measure.py` | Detection (aruco) + iterates registered algorithms from `measure.py`. Supports `--config`, `--dataset`, `--output`, `--preprocess`, `--refine`, `--demo`. |
-| `measure.py` | **Algorithm registry.** Interface: `fn(corners, K, tag_size, dist_coeffs=None) -> {"distance_m", "rvec", "tvec"}`. Extra keys in return dict flow through to `results.json`. Built-in: `pixel_ratio` (gt=depth), `pixel_ratio_corrected` (gt=depth), `pnp` (gt=eucl). |
-| `eval.py` | Auto-discovers `distance_*` keys, evaluates against GT from registry. Supports `--config`, `--results`, `--dataset`, `--output`. Default report: `data/results/report_TIMESTAMP.json`. |
+| `detect_and_measure.py` | `process_image()` core pipeline: creates `DetectionSession` per image (clean tracker state), runs all enabled algorithms. Supports `--config`, `--dataset`, `--output`, `--preprocess`, `--refine`, `--demo`. |
+| `measure.py` | **Algorithm registry.** Interface: `fn(corners, K, tag_size, dist_coeffs=None, config=None) -> {"distance_m", "rvec", "tvec"}`. Extra keys in return dict flow through to `results.json`. Built-in: `pixel_ratio` (gt=depth), `baseline_geom_mean` (gt=depth, 实验对照组), `pnp` (gt=eucl, with configurable flags). |
+| `eval.py` | Auto-discovers `distance_*` keys, evaluates against GT from registry. Scale bands from `evaluation.scale_bands` in config. Supports `--config`, `--results`, `--dataset`, `--output`. Default report: `data/results/report_TIMESTAMP.json`. |
 | `visualize.py` | Debug visualization: corners, edge lengths, PnP axes, GT overlay. Supports `--config`, `--dataset`, `--output-dir`, `--max-images`. |
 | `camera_profile.py` | CameraProfile dataclass — K, dist_coeffs, JSON save/load. `get_scaled_K(w, h)` returns K scaled to arbitrary resolution, so calibration works even when the camera runs at a different resolution than it was calibrated at. No cv2 dependency. |
 | `calib/calibrate.py` | Checkerboard camera calibration → camera profile JSON. Run: `python -m calib.calibrate`. |
@@ -228,7 +235,8 @@ threshold = cfg.algorithms.get_params("my_algo").get("threshold", 0.05)
 | `live_pose.py` | Real-time camera feed pose preview. Uses IPPE_SQUARE solver, temporal pose smoothing (quaternion SLERP), configurable anti-jump filtering. |
 | `eval_real_distance.py` | Evaluates real-world distance accuracy. Parses GT distance from filenames (`d050`=0.50m) or `--labels` CSV. Outputs CSV + matplotlib plots. Use `--no-plot` to skip plots. |
 | `eval_6dof.py` | Real-photo 6DOF pose evaluation: PnP tvec + Euler angles relative to front-facing, with linear regression, CSV output, and matplotlib plots. Use `--no-plot` to skip plots. |
-| `live_measure.py` | Real-time PnP distance with optional regression correction. Undistorts each frame before detection (or `--raw-detect`). |
+| `live_measure.py` | Real-time PnP distance with `PoseSmoother` anti-jump + optional regression correction. Undistorts each frame before detection (or `--raw-detect`). |
+| `_console.py` | `ensure_utf8_stdout()` — cross-platform console encoding fix (used by `measure.py`, `eval.py`, etc.) |
 | `measure_on_plane.py` | Interactive coplanar measurement. Click two points on the camera feed → 3D distance on the AprilTag plane. |
 | `_writer.py` | Utility: reads stdin and writes to a file (`python -c "..." | python _writer.py output.txt`). |
 
