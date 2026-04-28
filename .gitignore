@@ -14,8 +14,17 @@ build/
 .claude/settings.local.json
 
 # 数据产物（可重新生成）
+data/dataset/
+data/images/
+data/images_multi/
 data/debug/
 data/undistort_compare_*/
+data/calib/
+data/real/
+data/real_measure/
+data/results/results.json
 data/results/report_*.json
+data/results/real_distance/*.csv
+data/results/real_distance/*.json
 data/results/real_distance/evaluation_plot.png
 data/results/real_distance/pose_6dof_plot.png

@@ -28,10 +28,15 @@ class CameraProfile:
             raise ValueError(f"K 应为 3x3 矩阵，当前 shape={self.K.shape}")
 
     def get_scaled_K(self, target_width: int, target_height: int) -> np.ndarray:
-        """按目标分辨率缩放 K。
+        """按目标分辨率等比缩放 K。
 
         标定在原生分辨率（如 4032×3024）下进行，
         但实际图像可能被缩放到 1920×1080，此时 K 必须按比例缩放。
+
+        假设：不同分辨率之间是中心裁剪 + 等比缩放关系。
+        RPi 摄像头 binning 模式通常满足此假设。
+        USB 摄像头如使用 ROI 裁剪（非等比缩放）时此假设失效，
+        需重新标定 K 而非缩放。
         """
         sx = target_width / self.image_width
         sy = target_height / self.image_height

@@ -63,6 +63,32 @@ def quat_linear_blend(q_prev, q_new, alpha):
     return quat_normalize((1.0 - alpha) * q_prev + alpha * q_new)
 
 
+def rotation_to_euler_deg(rvec):
+    """Convert OpenCV rvec to (yaw, pitch, roll) in degrees.
+
+    Inverse of sim.simulator.euler_to_R — must stay in sync:
+      simulator: R = R_roll @ R_pitch @ R_yaw @ R_flip
+      this fn:   R_world = R @ R_flip, then extract yaw/pitch/roll from R_world
+    If one changes, the other MUST change.
+    """
+    import math
+    import cv2
+    R, _ = cv2.Rodrigues(np.array(rvec, dtype=np.float64))
+    R_flip = np.diag([1, -1, -1])
+    R_world = R @ R_flip
+    sp = -R_world[2, 1]
+    cp = math.sqrt(1 - min(sp * sp, 1.0))
+    if cp > 1e-6:
+        yaw = math.degrees(math.atan2(R_world[2, 0], R_world[2, 2]))
+        pitch = math.degrees(math.asin(sp))
+        roll = math.degrees(math.atan2(R_world[0, 1], R_world[1, 1]))
+    else:
+        pitch = math.degrees(math.copysign(math.pi / 2, sp))
+        yaw = 0.0
+        roll = math.degrees(math.atan2(-R_world[0, 2], R_world[0, 0]))
+    return yaw, pitch, roll
+
+
 # Backward-compat alias
 quat_lerp = quat_linear_blend
 

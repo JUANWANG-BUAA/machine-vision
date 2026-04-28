@@ -13,8 +13,11 @@ from vision.geometry import (
 )
 
 # Temporal hold penalty weights for solve_pose_stable()
+# Empirically tuned for 1080p@30fps on RPi4
 TEMPORAL_ROT_WEIGHT = 0.20   # degrees → penalty contribution
 TEMPORAL_TRANS_WEIGHT = 60.0  # meters → penalty contribution
+# Recovery: force-accept best candidate after N consecutive rejections
+MAX_CONSECUTIVE_HOLD = 5
 
 
 PNP_FLAGS = {
@@ -88,7 +91,7 @@ def _decompose_homography(H, K):
     return R_ortho, t
 
 
-def solve_pose_homography(corners, K, tag_size, dist_coeffs=None):
+def solve_pose_homography(corners, K, tag_size, dist_coeffs=None, **_):
     """DLT + Faugeras 分解：纯手写单应分解位姿解算。
 
     针对平面正方形 AprilTag 的闭式解，替代通用 PnP 迭代。
@@ -102,11 +105,25 @@ def solve_pose_homography(corners, K, tag_size, dist_coeffs=None):
         [-S / 2, -S / 2],  # BL
     ], dtype=np.float64)
     img_pts = image_points_from_corners(corners)
+    dc = dist_coeffs_array(dist_coeffs)
+    if dc is not None:
+        img_pts = cv2.undistortPoints(
+            img_pts.reshape(-1, 1, 2), K, dc, P=K
+        ).reshape(4, 2)
 
     H = _homography_dlt(img_pts, obj_2d)
     R, t = _decompose_homography(H, K)
 
     rvec, _ = cv2.Rodrigues(R)
+    err, _ = compute_reprojection_error(corners, rvec, t.reshape(3, 1), K, tag_size, dc)
+    # Faugeras 快速路径仅产出单组解，大角度/高畸变时精度下降。
+    # 当重投影误差过高时回退到 ITERATIVE PnP（利用其非线性优化能力）。
+    if err > 2.0:
+        fallback = solve_tag_pnp(corners, K, tag_size, dist_coeffs=dist_coeffs,
+                                 flags="ITERATIVE")
+        if fallback["distance_m"] is not None:
+            return fallback
+    # Fallback failed or error within tolerance — return homography result
     q = rvec_to_quat(rvec)
     return {
         "distance_m": float(np.linalg.norm(t)),
@@ -194,8 +211,14 @@ def quat_to_euler_deg(q):
 
 def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
                       flag="IPPE_SQUARE", max_rot_jump=45.0,
-                      max_trans_jump=0.20):
-    """Solve pose with IPPE candidate selection and optional temporal hold."""
+                      max_trans_jump=0.20, held_count=0):
+    """Solve pose with IPPE candidate selection and optional temporal hold.
+
+    Args:
+        held_count: consecutive frames the pose has been held.
+                    When >= MAX_CONSECUTIVE_HOLD, forces acceptance of the
+                    lowest-error candidate even if it exceeds jump thresholds.
+    """
     if flag == "HOMOGRAPHY":
         return solve_pose_homography(corners, K, tag_size, dist_coeffs)
 
@@ -239,19 +262,22 @@ def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
                     candidates.sort(key=lambda item: (item[0], item[1]))
                     jump_rejected, _, err, rvec, tvec, q, count, rot, trans = candidates[0]
                     if jump_rejected and previous_pose is not None:
-                        prev_q, prev_t = previous_pose
-                        prev_r = quat_to_rvec(prev_q)
-                        return {
-                            "distance_m": float(np.linalg.norm(prev_t)),
-                            "rvec": prev_r.flatten().tolist(),
-                            "tvec": prev_t.flatten().tolist(),
-                            "quat": prev_q.tolist(),
-                            "reproj_err": err,
-                            "candidates": count,
-                            "held": True,
-                            "jump_rot_deg": rot,
-                            "jump_trans_m": trans,
-                        }
+                        if held_count < MAX_CONSECUTIVE_HOLD:
+                            prev_q, prev_t = previous_pose
+                            prev_r = quat_to_rvec(prev_q)
+                            return {
+                                "distance_m": float(np.linalg.norm(prev_t)),
+                                "rvec": prev_r.flatten().tolist(),
+                                "tvec": prev_t.flatten().tolist(),
+                                "quat": prev_q.tolist(),
+                                "reproj_err": err,
+                                "candidates": count,
+                                "held": True,
+                                "held_count": held_count + 1,
+                                "jump_rot_deg": rot,
+                                "jump_trans_m": trans,
+                            }
+                        # Recovery: forced accept after consecutive rejections
                     return {
                         "distance_m": float(np.linalg.norm(tvec)),
                         "rvec": rvec.flatten().tolist(),
@@ -260,6 +286,7 @@ def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
                         "reproj_err": err,
                         "candidates": count,
                         "held": False,
+                        "held_count": 0,
                         "jump_rot_deg": rot,
                         "jump_trans_m": trans,
                     }
@@ -277,6 +304,7 @@ def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
     res["candidates"] = 1
     res["quat"] = rvec_to_quat(rvec).tolist()
     res["held"] = False
+    res["held_count"] = 0
     res["jump_rot_deg"] = 0.0
     res["jump_trans_m"] = 0.0
     return res

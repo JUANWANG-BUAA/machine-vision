@@ -32,7 +32,7 @@ from camera_profile import CameraProfile
 from config import get_config
 from vision.camera import CameraSession, FpsCounter, open_camera
 from vision.detector import create_detector, detect_tag
-from vision.pnp import solve_pose_stable
+from vision.pnp import solve_pose_stable, PoseSmoother
 
 TAG_COLORS = [(0, 255, 0), (255, 255, 0), (0, 255, 255),
               (255, 0, 255), (255, 128, 0), (128, 255, 0)]
@@ -235,6 +235,8 @@ def main():
     os.makedirs(args.save_dir, exist_ok=True)
     detector = create_detector(cfg, refine_subpix=True)
     tag_size = cfg.tag.size
+    smoother = PoseSmoother(alpha=0.6)  # EMA smoothing (aligns with live_pose.py)
+    _held_count = 0
 
     saved = 0
     last_status = 0.0
@@ -354,13 +356,20 @@ def main():
                     selected_tag_id = ids_flat[target_idx]
 
                 tag_id = selected_tag_id
-                pnp_flag = cfg.algorithms.algorithms.get("pnp", {}).get("flags", "IPPE_SQUARE")
+                pnp_flag = cfg.algorithms.get_flag("pnp", "IPPE_SQUARE")
                 pnp_result = solve_pose_stable([corners[target_idx]], K, tag_size,
                                                dist_coeffs=dist_coeffs,
-                                               flag=pnp_flag, previous_pose=None)
+                                               flag=pnp_flag,
+                                               previous_pose=smoother.previous_pose,
+                                               held_count=_held_count)
+                _held_count = pnp_result.get("held_count", 0)
                 raw_dist = pnp_result["distance_m"]
                 if raw_dist is not None:
                     corrected_dist = (raw_dist - intercept) / slope if use_regression else raw_dist
+                    quat = pnp_result.get("quat")
+                    tvec = pnp_result.get("tvec")
+                    if quat is not None and tvec is not None:
+                        smoother.update(quat, tvec)
 
             # --- 输出分支 ---
             if headless:

@@ -15,6 +15,12 @@ import cv2
 import numpy as np
 
 from config import get_config
+from vision.roi import (
+    DetectionSession,
+    MultiRoiTracker,
+    RoiTracker,
+    _square_roi,
+)
 
 
 # ── Detector registry ──────────────────────────────────────
@@ -23,223 +29,15 @@ DETECTORS = {}
 
 
 def register_detector(name, create_fn, detect_fn):
-    """Register a detection method.
-
-    Args:
-        name: detector name (matches config detection.type)
-        create_fn: fn(config) -> detector_object
-        detect_fn: fn(image, detector, config) -> (corners, ids)
-                   corners: list[np.ndarray], each (1, 4, 2) TL/TR/BR/BL
-                   ids: np.ndarray (N, 1) int32, or None
-    """
     if name in DETECTORS:
         raise ValueError(f"Detector '{name}' already registered")
     DETECTORS[name] = {"create": create_fn, "detect": detect_fn}
 
 
-# ── ROI tracking ─────────────────────────────────────────
+# ── Module-level singletons for backward compat ─────────────
 
-
-class RoiTracker:
-    """Track a single tag center for ROI-based detection acceleration."""
-
-    def __init__(self):
-        self.tracking = False
-        self.cx = 0
-        self.cy = 0
-
-    def crop(self, image, size):
-        """Crop a square ROI around the last known tag center."""
-        margin = size // 2
-        h, w = image.shape[:2]
-        cx = max(0, min(w - 1, int(self.cx)))
-        cy = max(0, min(h - 1, int(self.cy)))
-        x1 = max(0, cx - margin)
-        y1 = max(0, cy - margin)
-        x2 = min(w, cx + margin)
-        y2 = min(h, cy + margin)
-        return image[y1:y2, x1:x2], x1, y1
-
-    def update(self, corners):
-        """Update tracking state from detected corners (tracks first tag only)."""
-        if corners and len(corners) > 0:
-            c = corners[0].reshape(4, 2)
-            self.cx = int(c[:, 0].mean())
-            self.cy = int(c[:, 1].mean())
-            self.tracking = True
-
-    def reset(self):
-        self.tracking = False
-
-
-# Module-level singleton for backward compat
 _roi_tracker = RoiTracker()
-
-
-# ── Multi-ROI tracker ────────────────────────────────────
-
-
-class MultiRoiTracker:
-    """Adaptive multi-ROI tracker for multiple AprilTags.
-
-    Modes (auto-selected per frame):
-      "full"    — full-frame scan (initial, or after tag loss, or every N frames)
-      "union"   — single enlarged bounding box covering all tags
-      "per_tag" — individual small ROIs, one per tracked tag
-
-    Strategy: compute union bounding box of all tags. If its area <
-    union_threshold of frame area, use single UNION ROI. Otherwise use
-    per-tag PER_TAG ROIs (total pixels still much less than full frame).
-
-    Every full_frame_interval frames, force a full-frame scan to catch
-    newly entered tags or recover from tracking drift.
-    """
-
-    def __init__(self, roi_size=500, union_threshold=0.6,
-                 full_frame_interval=30, prediction_alpha=0.7):
-        self.roi_size = roi_size
-        self.union_threshold = union_threshold
-        self.full_frame_interval = full_frame_interval
-        self.prediction_alpha = prediction_alpha
-        self.tags = {}             # {tag_id: {"cx", "cy", "size_px"}}
-        self.mode = "full"         # "full" | "union" | "per_tag"
-        self.frame_count = 0
-        self._pending_full = False
-
-    # ── public API ──────────────────────────────────────────
-
-    def update(self, corners, ids):
-        """Update tracked tag states from detection results (EMA smoothing)."""
-        self.frame_count += 1
-        new_tags = {}
-        if ids is not None:
-            for i in range(len(ids)):
-                tid = int(ids[i][0])
-                c = corners[i].reshape(4, 2)
-                cx = float(c[:, 0].mean())
-                cy = float(c[:, 1].mean())
-                edge = float(max(np.ptp(c[:, 0]), np.ptp(c[:, 1])))
-
-                prev = self.tags.get(tid)
-                if prev and self.frame_count > 1:
-                    a = self.prediction_alpha
-                    cx = a * cx + (1.0 - a) * prev["cx"]
-                    cy = a * cy + (1.0 - a) * prev["cy"]
-                    edge = a * edge + (1.0 - a) * prev["size_px"]
-
-                new_tags[tid] = {"cx": cx, "cy": cy, "size_px": edge}
-
-        self.tags = new_tags
-
-        if len(self.tags) == 0:
-            self.mode = "full"
-        elif self.mode == "full":
-            # Transition from full-frame → ROI-based (mode refined by get_rois)
-            self.mode = "union"
-
-    def get_rois(self, image_shape):
-        """Return list of (y_slice, x_slice, ox, oy) for current mode.
-
-        Side-effect: may flip mode from "union" to "per_tag" based on
-        the actual union box area vs frame area.
-        """
-        h, w = image_shape[:2]
-        frame_area = h * w
-        n = len(self.tags)
-        roi_size = self.roi_size
-
-        if n == 0:
-            return []
-
-        if n == 1:
-            # Single tag: ROI large enough to contain the tag + quiet zone
-            _, state = next(iter(self.tags.items()))
-            half = max(roi_size // 2, int(state["size_px"] * 1.2))
-            return [_square_roi(state["cx"], state["cy"], half * 2, w, h)]
-
-        # Multi-tag: compute union bounding box
-        all_cx = [s["cx"] for s in self.tags.values()]
-        all_cy = [s["cy"] for s in self.tags.values()]
-        max_sz = max(s["size_px"] for s in self.tags.values())
-        pad = max_sz * 1.5  # 150% of largest tag for padding + quiet zone
-
-        min_x = max(0, int(min(all_cx) - pad))
-        max_x = min(w, int(max(all_cx) + pad))
-        min_y = max(0, int(min(all_cy) - pad))
-        max_y = min(h, int(max(all_cy) + pad))
-
-        union_area = (max_x - min_x) * (max_y - min_y)
-
-        if union_area < frame_area * self.union_threshold:
-            self.mode = "union"
-            return [(slice(min_y, max_y), slice(min_x, max_x), min_x, min_y)]
-        else:
-            self.mode = "per_tag"
-            rois = []
-            for tid, state in self.tags.items():
-                # ROI proportional to tag size, at least roi_size//2 half-width
-                half = max(roi_size // 2, int(state["size_px"] * 1.2))
-                rois.append(_square_roi(state["cx"], state["cy"], half * 2, w, h))
-            return rois
-
-    def check_completeness(self, detected_ids):
-        """True if all tracked tags were found in the latest detection."""
-        if not self.tags:
-            return detected_ids is not None and len(detected_ids) > 0
-        if detected_ids is None:
-            return False
-        detected_set = set(int(d[0]) for d in detected_ids)
-        tracked_set = set(self.tags.keys())
-        return tracked_set.issubset(detected_set)
-
-    def force_full_frame(self):
-        """Force next detection to be full-frame."""
-        self._pending_full = True
-
-    def reset(self):
-        """Clear all state — next detection will be full-frame."""
-        self.tags.clear()
-        self.mode = "full"
-        self.frame_count = 0
-        self._pending_full = False
-
-    @property
-    def active(self):
-        """Whether multi-ROI tracking is active (has known tags)."""
-        return len(self.tags) > 0
-
-    @property
-    def tag_count(self):
-        return len(self.tags)
-
-
-def _square_roi(cx, cy, size, img_w, img_h):
-    """Return (y_slice, x_slice, ox, oy) for a square ROI around (cx, cy)."""
-    margin = size // 2
-    cx = max(0, min(img_w - 1, int(cx)))
-    cy = max(0, min(img_h - 1, int(cy)))
-    x1 = max(0, cx - margin)
-    y1 = max(0, cy - margin)
-    x2 = min(img_w, cx + margin)
-    y2 = min(img_h, cy + margin)
-    return (slice(y1, y2), slice(x1, x2), x1, y1)
-
-
-# Module-level singleton for multi-ROI tracking
 _multi_roi_tracker = MultiRoiTracker()
-
-
-def _roi_crop(image, size):
-    return _roi_tracker.crop(image, size)
-
-
-def _update_roi(corners):
-    _roi_tracker.update(corners)
-
-
-def _reset_roi():
-    _roi_tracker.reset()
-    _multi_roi_tracker.reset()
 
 
 # Subpixel corner refinement parameters (ArUco)
@@ -247,110 +45,103 @@ SUBPIX_WIN_SIZE = 5
 SUBPIX_MAX_ITER = 30
 SUBPIX_MIN_ACCURACY = 0.01
 
-# ── Shared ROI-first detection dispatcher ────────────────
 
+# ── Shared ROI-first detection dispatcher ──────────────────
 
 def _use_multi_roi(config):
-    """Check if multi-ROI tracking is enabled in config."""
     cfg = config or get_config()
     roi_cfg = getattr(cfg.detection, "roi", {})
     return roi_cfg.get("enabled", False) and roi_cfg.get("multi_mode", "off") != "off"
 
 
-def _roi_or_full(image, config, detect_fn):
-    """Detection dispatch: full-frame, single-ROI, or multi-ROI based on config.
+def _resolve_trackers(session):
+    """Return (roi_tracker, multi_roi_tracker) from session or module singletons."""
+    if session is not None:
+        return session.roi_tracker, session.multi_roi_tracker
+    return _roi_tracker, _multi_roi_tracker
 
-    detect_fn(img) -> (corners, ids) or None
-    """
+
+def _roi_or_full(image, config, detect_fn, session=None):
+    roi, multi = _resolve_trackers(session)
+
     cfg = config or get_config()
     roi_cfg = getattr(cfg.detection, "roi", {})
 
     if not roi_cfg.get("enabled", False):
-        # ROI disabled entirely → full-frame always
         result = detect_fn(image)
-        return _finalize_detection(result)
+        return _finalize_detection(result, roi, multi)
 
     if _use_multi_roi(cfg):
-        return _detect_multi_roi(image, cfg, detect_fn)
+        return _detect_multi_roi(image, cfg, detect_fn, multi)
     else:
-        return _detect_single_roi(image, cfg, detect_fn)
+        return _detect_single_roi(image, cfg, detect_fn, roi, multi)
 
 
-def _finalize_detection(result):
-    """Update tracking state from detection result."""
+def _finalize_detection(result, roi, multi):
     if result is not None:
         corners, ids = result
         if ids is not None and len(ids) > 0:
-            _update_roi(corners)
+            roi.update(corners)
             return corners, ids
-    _reset_roi()
+    roi.reset()
+    multi.reset()
     return [], None
 
 
-def _detect_single_roi(image, cfg, detect_fn):
-    """Single-tag ROI: try ROI first, fall back to full-frame."""
-    global _roi_tracker
+def _detect_single_roi(image, cfg, detect_fn, roi, multi):
     roi_cfg = getattr(cfg.detection, "roi", {})
     roi_size = roi_cfg.get("size", 500)
 
-    if _roi_tracker.tracking:
-        roi, ox, oy = _roi_crop(image, roi_size)
-        result = detect_fn(roi)
+    if roi.tracking:
+        cropped, ox, oy = roi.crop(image, roi_size)
+        result = detect_fn(cropped)
         if result is not None:
             corners, ids = result
             for c in corners:
                 c[:, :, 0] += ox
                 c[:, :, 1] += oy
-            _update_roi(corners)
+            roi.update(corners)
             return corners, ids
-        # ROI miss → fall through to full-frame
 
     result = detect_fn(image)
-    return _finalize_detection(result)
+    return _finalize_detection(result, roi, multi)
 
 
-def _sync_multi_tracker(cfg):
-    """Apply config values to the module-level multi-ROI tracker in-place."""
+def _sync_multi_tracker(cfg, multi):
     roi_cfg = getattr(cfg.detection, "roi", {})
-    _multi_roi_tracker.roi_size = roi_cfg.get("size", 500)
-    _multi_roi_tracker.union_threshold = roi_cfg.get("union_area_threshold", 0.6)
-    _multi_roi_tracker.full_frame_interval = roi_cfg.get("full_frame_interval", 30)
-    _multi_roi_tracker.prediction_alpha = roi_cfg.get("prediction_alpha", 0.7)
+    multi.roi_size = roi_cfg.get("size", 500)
+    multi.union_threshold = roi_cfg.get("union_area_threshold", 0.6)
+    multi.full_frame_interval = roi_cfg.get("full_frame_interval", 30)
+    multi.prediction_alpha = roi_cfg.get("prediction_alpha", 0.7)
 
 
-def _detect_multi_roi(image, cfg, detect_fn):
-    """Multi-ROI dispatch: full, union, or per_tag based on tracker mode."""
-    global _multi_roi_tracker
-    _sync_multi_tracker(cfg)
+def _detect_multi_roi(image, cfg, detect_fn, multi):
+    _sync_multi_tracker(cfg, multi)
 
-    tracker = _multi_roi_tracker
+    # ── Mode decision (BEFORE detection) ─
+    if multi._pending_full:
+        multi.mode = "full"
+        multi._pending_full = False
+    elif multi.frame_count > 0 and multi.frame_count % multi.full_frame_interval == 0:
+        multi.mode = "full"
 
-    # ── Mode decision (BEFORE detection — ensures recovery from failures) ─
-    if tracker._pending_full:
-        tracker.mode = "full"
-        tracker._pending_full = False
-    elif tracker.frame_count > 0 and tracker.frame_count % tracker.full_frame_interval == 0:
-        tracker.mode = "full"
-
-    if tracker.mode == "full":
-        # Full-frame scan → build initial tag states
+    if multi.mode == "full":
         result = detect_fn(image)
         if result is not None:
             corners, ids = result
             if ids is not None and len(ids) > 0:
-                tracker.update(corners, ids)
+                multi.update(corners, ids)
                 return corners, ids
-        tracker.reset()
+        multi.reset()
         return [], None
 
     # ROI mode(s): union or per_tag
-    rois = tracker.get_rois(image.shape)
+    rois = multi.get_rois(image.shape)
     all_corners = []
     all_ids_list = []
 
     for roi_slice_y, roi_slice_x, ox, oy in rois:
         roi = image[roi_slice_y, roi_slice_x]
-        # Skip tiny ROIs (shouldn't happen, but guard)
         if roi.shape[0] < 10 or roi.shape[1] < 10:
             continue
         result = detect_fn(roi)
@@ -368,13 +159,11 @@ def _detect_multi_roi(image, cfg, detect_fn):
     else:
         all_ids = None
 
-    # Check if all tracked tags were found
-    if tracker.check_completeness(all_ids):
-        tracker.update(all_corners, all_ids)
+    if multi.check_completeness(all_ids):
+        multi.update(all_corners, all_ids)
         return all_corners, all_ids
 
-    # Missing tags → force full-frame next time
-    tracker.force_full_frame()
+    multi.force_full_frame()
     return all_corners if all_corners else [], all_ids
 
 
@@ -392,7 +181,7 @@ def _create_aruco(config):
     return cv2.aruco.ArucoDetector(dictionary, params)
 
 
-def _detect_aruco(image, detector, config):
+def _detect_aruco(image, detector, config, session=None):
     cfg = config or get_config()
     detector = detector or _create_aruco(cfg)
 
@@ -404,13 +193,13 @@ def _detect_aruco(image, detector, config):
             return corners, ids
         return None
 
-    return _roi_or_full(image, cfg, _detect)
+    return _roi_or_full(image, cfg, _detect, session=session)
 
 
 register_detector("aruco", _create_aruco, _detect_aruco)
 
 
-# ── AprilRobotics apriltag (pure C) implementation ───────────
+# ── AprilRobotics apriltag (pure C) implementation ─────────
 
 _ARUCO_TO_APRILTAG_FAMILY = {
     "DICT_APRILTAG_16h5": "tag16h5",
@@ -421,10 +210,8 @@ _ARUCO_TO_APRILTAG_FAMILY = {
 
 
 def _apriltag_family(aruco_family_name):
-    """Map OpenCV ArUco family name to apriltag family string."""
     if aruco_family_name in _ARUCO_TO_APRILTAG_FAMILY:
         return _ARUCO_TO_APRILTAG_FAMILY[aruco_family_name]
-    # Fallback: extract e.g. "36h11" from "DICT_APRILTAG_36h11"
     m = re.search(r"(\d+h\d+)", aruco_family_name)
     if m:
         return "tag" + m.group(1)
@@ -442,12 +229,6 @@ def _create_apriltag(config):
 
 
 def _to_aruco_format(detections):
-    """Convert apriltag Detection objects to ArUco-compatible (corners, ids).
-
-    apriltag corner order: BR → BL → TL → TR  (rotation-invariant, corner 0 = black corner)
-    ArUco/project order:   TL → TR → BR → BL
-    Reindex: [2, 3, 0, 1]
-    """
     if not detections:
         return [], None
     corners_list = []
@@ -459,7 +240,7 @@ def _to_aruco_format(detections):
     return corners_list, np.array(ids_list, dtype=np.int32).reshape(-1, 1)
 
 
-def _detect_apriltag(image, detector, config):
+def _detect_apriltag(image, detector, config, session=None):
     cfg = config or get_config()
     detector = detector or _create_apriltag(cfg)
 
@@ -471,7 +252,7 @@ def _detect_apriltag(image, detector, config):
             return corners, ids
         return None
 
-    return _roi_or_full(image, cfg, _detect)
+    return _roi_or_full(image, cfg, _detect, session=session)
 
 
 register_detector("apriltag", _create_apriltag, _detect_apriltag)
@@ -491,25 +272,42 @@ def preprocess_image(image, method="bilateral"):
     return image
 
 
-# ── Public API (dispatchers) ───────────────────────────────
+# ── Public API ─────────────────────────────────────────────
 
 def create_detector(config=None, refine_subpix=False):
-    """Create a detector based on config detection.type."""
+    """Create a DetectionSession with a fresh detector and tracker instances.
+
+    Returns:
+        DetectionSession: bundles detector + roi_tracker + multi_roi_tracker.
+        Each call returns a clean session — no cross-sample state pollution.
+    """
     cfg = config or get_config()
     det_type = getattr(cfg.detection, "type", "aruco")
     if det_type not in DETECTORS:
         raise ValueError(
             f"Unknown detector type: '{det_type}'. "
             f"Available: {list(DETECTORS.keys())}")
-    return DETECTORS[det_type]["create"](cfg)
+    detector = DETECTORS[det_type]["create"](cfg)
+    return DetectionSession(detector, config=cfg)
 
 
-def detect_tag(image, detector=None, config=None):
-    """Detect tags in image using the configured detector."""
+def detect_tag(image, detector=None, config=None, session=None):
+    """Detect tags in image using the configured detector.
+
+    Args:
+        image: BGR image to detect tags in.
+        detector: raw detector object (optional, for backward compat).
+        config: Config object (optional).
+        session: DetectionSession (optional). When provided, uses session's
+                 ROI tracker instances instead of module-level singletons.
+
+    Returns:
+        (corners, ids) tuple.
+    """
     cfg = config or get_config()
     det_type = getattr(cfg.detection, "type", "aruco")
     if det_type not in DETECTORS:
         raise ValueError(
             f"Unknown detector type: '{det_type}'. "
             f"Available: {list(DETECTORS.keys())}")
-    return DETECTORS[det_type]["detect"](image, detector, cfg)
+    return DETECTORS[det_type]["detect"](image, detector, cfg, session=session)

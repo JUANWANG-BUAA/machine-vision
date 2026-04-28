@@ -20,6 +20,12 @@ def apply_lens_distortion(img, K, config=None, rng=None):
     径向 + 切向畸变 (桶形畸变为主, 模拟广角/普通镜头)
     k1 < 0 → 桶形畸变, 数值越大畸变越明显
 
+    实现方式：对随机采样到的畸变系数取反，再用 cv2.undistort（去畸变函数）
+    反向施加畸变。这是近似而非精确逆变换：
+    - 小畸变 (|k1| < 0.2) 时误差 < 1 px
+    - 大畸变或极端切向参数时精度下降
+    - 如需精确畸变仿真，可改用 cv2.initUndistortRectifyMap + remap 的精确反向映射
+
     Args:
         img: 输入图像
         K: 相机内参矩阵

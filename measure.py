@@ -11,7 +11,7 @@
 
 内置算法:
   pixel_ratio         — Z = f*S/w_avg (针孔模型基线, gt=depth)
-  pixel_ratio_corrected — 边比几何平均补偿 (gt=depth)
+  baseline_geom_mean  — 几何平均基线，实验对照组 (gt=depth)
   pnp                 — solvePnP 位姿解算 (gt=eucl)
 """
 
@@ -49,7 +49,7 @@ def register(name, fn, gt="eucl"):
 
 # ── 内置算法 ───────────────────────────────────────────
 
-def measure_pixel_ratio(corners, K, tag_size, dist_coeffs=None):
+def measure_pixel_ratio(corners, K, tag_size, dist_coeffs=None, **_):
     """Level 1: 像素比率法  Z = f * S / w_avg
 
     适用于正面标签，倾斜时误差增大。
@@ -67,11 +67,12 @@ def measure_pixel_ratio(corners, K, tag_size, dist_coeffs=None):
             "edge_lens": edge_lens, "avg_edge_px": w_avg}
 
 
-def measure_pixel_ratio_corrected(corners, K, tag_size, dist_coeffs=None):
-    """Level 1b: 边比补偿法  Z = f * S / sqrt(h_edges * v_edges)
+def measure_baseline_geom_mean(corners, K, tag_size, dist_coeffs=None, **_):
+    """[实验对照组] 几何平均基线  Z = f * S / sqrt(h_edges * v_edges)
 
-    标签倾斜时透视缩短效应导致四边形不等边。
-    将上下边均值与左右边均值做几何平均，部分抵消透视效应。
+    取上下边均值和左右边均值的几何平均作为等效边长。
+    **无透视补偿理论依据** — sqrt(h*v) 不会消除透视缩短效应。
+    保留此算法仅作为 pixel_ratio 的对照基线，实际应用请使用 pnp 或 homography。
 
     GT 对照: Z 轴深度 (gt="depth")
     """
@@ -89,7 +90,7 @@ def measure_pixel_ratio_corrected(corners, K, tag_size, dist_coeffs=None):
     return {"distance_m": Z, "rvec": None, "tvec": None}
 
 
-def measure_pnp(corners, K, tag_size, dist_coeffs=None, flags="ITERATIVE"):
+def measure_pnp(corners, K, tag_size, dist_coeffs=None, flags="ITERATIVE", **_):
     """Level 3: PnP 位姿解算  cv2.solvePnP → ||tvec||
 
     完整 6DOF 位姿恢复。
@@ -108,16 +109,16 @@ def measure_pnp(corners, K, tag_size, dist_coeffs=None, flags="ITERATIVE"):
 
 # ── 带配置的算法包装器 ──────────────────────────────────
 
-def _configured_pnp(corners, K, tag_size, dist_coeffs=None):
+def _configured_pnp(corners, K, tag_size, dist_coeffs=None, config=None):
     """PnP算法，从配置读取求解方法标志"""
-    cfg = get_config()
-    flags = cfg.algorithms.algorithms.get("pnp", {}).get("flags", "ITERATIVE")
+    cfg = config or get_config()
+    flags = cfg.algorithms.get_flag("pnp", "ITERATIVE")
     return measure_pnp(corners, K, tag_size, dist_coeffs=dist_coeffs, flags=flags)
 
 
 # ── 注册内置算法 ───────────────────────────────────────
 register("pixel_ratio", measure_pixel_ratio, gt="depth")
-register("pixel_ratio_corrected", measure_pixel_ratio_corrected, gt="depth")
+register("baseline_geom_mean", measure_baseline_geom_mean, gt="depth")
 register("pnp", _configured_pnp, gt="eucl")
 register("homography", solve_pose_homography, gt="eucl")
 
@@ -127,11 +128,9 @@ if __name__ == "__main__":
     import json
     import os
     import sys
-    import io
 
-    # Windows 终端编码修复
-    if sys.platform == 'win32':
-        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+    from _console import ensure_utf8_stdout
+    ensure_utf8_stdout()
 
     parser = argparse.ArgumentParser(description="AprilTag 算法单图测试")
     parser.add_argument("--image", required=True, help="输入图像路径")

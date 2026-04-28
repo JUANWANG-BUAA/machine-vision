@@ -122,6 +122,10 @@ class AlgorithmConfig:
         """获取算法的GT类型"""
         return self.algorithms.get(name, {}).get("gt_type", "eucl")
 
+    def get_flag(self, name, default=None):
+        """获取算法的 PnP flags 配置"""
+        return self.algorithms.get(name, {}).get("flags", default)
+
     def get_params(self, name):
         """获取算法参数"""
         return self.algorithms.get(name, {}).get("params", {})
@@ -193,6 +197,18 @@ class DatasetConfig:
         self.sweeps = sweeps or []
 
 
+class EvaluationConfig:
+    """评估配置"""
+
+    def __init__(self, scale_bands=None):
+        self.scale_bands = scale_bands or [
+            [0, 40, "Band4/5 (<40px)"],
+            [40, 100, "Band3 (40-100px)"],
+            [100, 300, "Band2 (100-300px)"],
+            [300, 1000, "Band1 (300-1000px)"],
+        ]
+
+
 class PipelineConfig:
     """管线配置"""
 
@@ -256,6 +272,10 @@ class Config:
         return DatasetConfig(**self._raw.get("dataset", {}))
 
     @property
+    def evaluation(self):
+        return EvaluationConfig(**self._raw.get("evaluation", {}))
+
+    @property
     def pipeline(self):
         return PipelineConfig(**self._raw.get("pipeline", {}))
 
@@ -302,28 +322,28 @@ def reload_config(config_path):
     return _config_cache
 
 
-# ── 向后兼容的直接导出 ────────────────────────────────────
+# ── 向后兼容的直接导出（懒加载，避免 import 时触发文件 IO）──
 
-def _get_legacy_config():
-    """获取旧格式的配置（向后兼容）"""
-    cfg = get_config()
-    cam = cfg.camera
-    tag = cfg.tag
-
-    class LegacyConfig:
-        K = cam.K
-        IMAGE_W = cam.image_width
-        IMAGE_H = cam.image_height
-        TAG_SIZE = tag.size
-        TAG_FAMILY = tag.family
-
-    return LegacyConfig()
+_legacy_cache = None
+_legacy_exports = {}
 
 
-# 默认实例（向后兼容）
-_legacy = _get_legacy_config()
-K = _legacy.K
-IMAGE_W = _legacy.IMAGE_W
-IMAGE_H = _legacy.IMAGE_H
-TAG_SIZE = _legacy.TAG_SIZE
-TAG_FAMILY = _legacy.TAG_FAMILY
+def __getattr__(name):
+    """模块级懒加载：首次访问 K/IMAGE_W/... 时才创建 Config 读文件。"""
+    _allowed = {"K", "IMAGE_W", "IMAGE_H", "TAG_SIZE", "TAG_FAMILY"}
+    if name not in _allowed:
+        raise AttributeError(f"module 'config' has no attribute '{name}'")
+
+    global _legacy_cache, _legacy_exports
+    if _legacy_cache is None:
+        cfg = get_config()
+        cam = cfg.camera
+        tag = cfg.tag
+        _legacy_cache = {
+            "K": cam.K,
+            "IMAGE_W": cam.image_width,
+            "IMAGE_H": cam.image_height,
+            "TAG_SIZE": tag.size,
+            "TAG_FAMILY": tag.family,
+        }
+    return _legacy_cache[name]

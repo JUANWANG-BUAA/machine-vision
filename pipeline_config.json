@@ -39,7 +39,7 @@
             "enabled": true,
             "gt_type": "depth"
         },
-        "pixel_ratio_corrected": {
+        "baseline_geom_mean": {
             "enabled": true,
             "gt_type": "depth"
         },
@@ -125,6 +125,15 @@
                 "pitch": [-20, 20],
                 "roll": [-10, 10]
             }
+        ]
+    },
+
+    "evaluation": {
+        "scale_bands": [
+            [0, 40, "Band4/5 (<40px)"],
+            [40, 100, "Band3 (40-100px)"],
+            [100, 300, "Band2 (100-300px)"],
+            [300, 1000, "Band1 (300-1000px)"]
         ]
     },
 

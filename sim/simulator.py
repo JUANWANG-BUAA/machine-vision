@@ -48,6 +48,8 @@ def make_tag_image(tag_id=0, family=None, px_size=400):
 def euler_to_R(yaw_deg, pitch_deg, roll_deg):
     """欧拉角转旋转矩阵
 
+    逆函数: vision.geometry.rotation_to_euler_deg — 修改此处必须同步修改彼处。
+
     Args:
         yaw_deg: 偏航角（度）
         pitch_deg: 俯仰角（度）

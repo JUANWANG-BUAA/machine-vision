@@ -96,15 +96,9 @@ def process_image(image_path, config=None, verbose=False):
         K = config.camera.K
 
     tag_size = config.tag.size
-    detector = create_detector(config)
+    session = create_detector(config)
 
-    # Reset ROI trackers: batch images are independent — always full-frame
-    from vision.detector import _roi_tracker, _multi_roi_tracker
-    _roi_tracker.reset()
-    _multi_roi_tracker.reset()
-    _multi_roi_tracker.force_full_frame()
-
-    corners, ids = detect_tag(img, detector=detector, config=config)
+    corners, ids = detect_tag(img, session=session, config=config)
     if ids is None or len(ids) == 0:
         if verbose:
             print("    [FAIL] No AprilTag detected")
@@ -137,7 +131,7 @@ def process_image(image_path, config=None, verbose=False):
             if method_name not in METHODS:
                 continue
             method_info = METHODS[method_name]
-            mr = method_info["fn"](tag_corners, K, tag_size, dist_coeffs=dist_coeffs)
+            mr = method_info["fn"](tag_corners, K, tag_size, dist_coeffs=dist_coeffs, config=config)
             tag_result[f"distance_{method_name}"] = mr["distance_m"]
             if mr.get("rvec") is not None:
                 tag_result[f"rvec_{method_name}"] = mr["rvec"]

@@ -65,6 +65,7 @@ def main():
     smoother = PoseSmoother(alpha=max(0.0, min(1.0, args.smooth_alpha)))
     selected_tag_id = None  # None = auto-select closest
     show_all = False
+    _held_count = 0
 
     print(f"Camera : {args.camera}")
     print(f"Profile: {session.name}")
@@ -109,7 +110,9 @@ def main():
                     flag=args.pnp_flag,
                     max_rot_jump=args.max_rot_jump,
                     max_trans_jump=args.max_trans_jump,
+                    held_count=_held_count,
                 )
+                _held_count = res.get("held_count", 0)
 
                 # Draw all tags: corners + ID, axes only for selected (or all)
                 draw_indices = range(n_tags) if show_all else [target_idx]
