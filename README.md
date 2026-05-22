@@ -115,6 +115,41 @@ PnP 测距在真实照片上可达 R²=0.9999、回归校正后 RMSE 3–5mm。
 
 ## 项目文件地图
 
+### 对外集成 release SDK
+
+如果目标是把 AprilTag 位姿估计接入小车、机器人控制程序、ROS 节点或其他视频流系统，优先使用 `release/` 目录，而不是直接调用实验脚本。
+
+| 路径 | 用途 |
+|------|------|
+| `release/` | 独立对外 SDK。核心接口是 `AprilTagEstimator.process_frame(frame_bgr)`，输入 OpenCV BGR 帧，输出 tag、角点、PnP 位姿、距离、质量指标和耗时统计。 |
+| `release/default_config.json` | release 自己的配置文件，包含 1920x1080 demo 相机内参、畸变参数、tag 尺寸、ROI、多目标选择、PnP flag、距离校正等。 |
+| `release/README.md` | 对外集成文档，包含视频流示例、小车控制建议字段、ROI/动态 ROI、多目标、距离校正、调试绘制和 CLI demo。 |
+| `test_release_real_distance.py` | 外部调用 release SDK，对真实距离图片数据集做误差评估。 |
+| `benchmark_release_runtime.py` | 用图片循环模拟视频流，评估全图/ROI/绘制模式下的单帧耗时和 FPS。 |
+
+最小调用方式：
+
+```python
+import cv2
+from release import AprilTagEstimator, load_config
+
+estimator = AprilTagEstimator(load_config("release/default_config.json"))
+frame = cv2.imread("data/real_distance/d050_001.jpg")
+result = estimator.process_frame(frame)
+
+if result.detected:
+    tag = result.tags[0]
+    print(tag.tag_id, tag.pose.distance_m, tag.pose.depth_m, tag.pose.tvec)
+```
+
+快速验证：
+
+```bash
+conda run -n cv python -m release.cli --image data/real_distance/d050_001.jpg
+conda run -n cv python test_release_real_distance.py --images data/real_distance --max-per-distance 1
+conda run -n cv python benchmark_release_runtime.py --images data/real_distance/d050_001.jpg --frames 300 --roi 700,200,700,600
+```
+
 ### 根目录 Python 文件（每个文件都要说清楚）
 
 | 文件 | 用途 | 运行方式 |
