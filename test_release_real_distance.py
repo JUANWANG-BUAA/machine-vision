@@ -126,7 +126,12 @@ def evaluate(args):
 
         tag = result.tags[0]
         pose = tag.pose
-        measured = pose.depth_m if args.metric == "depth" else pose.distance_m
+        raw_measured = pose.depth_m if args.metric == "depth" else pose.distance_m
+        corrected = (
+            pose.depth_corrected_m if args.metric == "depth"
+            else pose.distance_corrected_m
+        )
+        measured = corrected if args.use_corrected and corrected is not None else raw_measured
         error_m = measured - true_m
         rows.append({
             "image": image_path,
@@ -134,6 +139,8 @@ def evaluate(args):
             "detected": True,
             "tag_id": tag.tag_id,
             "measured_m": measured,
+            "raw_m": raw_measured,
+            "corrected_m": corrected,
             "distance_m": pose.distance_m,
             "depth_m": pose.depth_m,
             "error_m": error_m,
@@ -156,7 +163,7 @@ def print_report(rows, skipped, metric: str):
     print("=" * 86)
 
     print(
-        f"  {'image':<24s} {'true/m':>8s} {'meas/m':>8s} "
+        f"  {'image':<24s} {'true/m':>8s} {'raw/m':>8s} {'meas/m':>8s} "
         f"{'err/mm':>9s} {'abs/mm':>9s} {'err/%':>8s} {'reproj':>8s}"
     )
     print("  " + "-" * 84)
@@ -166,12 +173,12 @@ def print_report(rows, skipped, metric: str):
         if not row.get("detected"):
             print(
                 f"  {image_name:<24s} {row['true_m']:>8.3f} "
-                f"{'FAILED':>8s} {'-':>9s} {'-':>9s} {'-':>8s} {'-':>8s}"
+                f"{'FAILED':>8s} {'FAILED':>8s} {'-':>9s} {'-':>9s} {'-':>8s} {'-':>8s}"
             )
             continue
         print(
             f"  {image_name:<24s} {row['true_m']:>8.3f} "
-            f"{row['measured_m']:>8.4f} {row['error_mm']:>9.1f} "
+            f"{row['raw_m']:>8.4f} {row['measured_m']:>8.4f} {row['error_mm']:>9.1f} "
             f"{row['abs_error_mm']:>9.1f} {row['error_pct']:>7.2f}% "
             f"{row['reprojection_error_px']:>8.3f}"
         )
@@ -226,6 +233,11 @@ def build_parser():
         type=int,
         default=0,
         help="每个距离档最多评估 N 张，0 表示全部",
+    )
+    parser.add_argument(
+        "--use-corrected",
+        action="store_true",
+        help="如果 release 配置启用了校正，并且结果包含 corrected 字段，则用 corrected 计算误差",
     )
     return parser
 

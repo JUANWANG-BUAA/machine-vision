@@ -41,6 +41,8 @@ class PoseResult:
     rvec: Optional[List[float]]
     reprojection_error_px: Optional[float]
     pnp_flag: str
+    distance_corrected_m: Optional[float] = None
+    depth_corrected_m: Optional[float] = None
     error: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -48,6 +50,8 @@ class PoseResult:
             "ok": self.ok,
             "distance_m": self.distance_m,
             "depth_m": self.depth_m,
+            "distance_corrected_m": self.distance_corrected_m,
+            "depth_corrected_m": self.depth_corrected_m,
             "tvec": _clean(self.tvec),
             "rvec": _clean(self.rvec),
             "reprojection_error_px": self.reprojection_error_px,
@@ -63,6 +67,10 @@ class TagResult:
     tag_id: int
     corners: Any
     center_px: Any
+    bbox: Any
+    area_px2: float
+    avg_edge_px: float
+    roi: Optional[Any]
     pose: PoseResult
 
     def to_dict(self) -> Dict[str, Any]:
@@ -70,6 +78,10 @@ class TagResult:
             "tag_id": int(self.tag_id),
             "corners": _clean(self.corners),
             "center_px": _clean(self.center_px),
+            "bbox": _clean(self.bbox),
+            "area_px2": self.area_px2,
+            "avg_edge_px": self.avg_edge_px,
+            "roi": _clean(self.roi),
             "pose": self.pose.to_dict(),
         }
 

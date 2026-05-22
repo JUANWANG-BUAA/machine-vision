@@ -14,6 +14,7 @@ import sys
 import cv2
 
 from .config import load_config
+from .drawing import draw_result
 from .estimator import AprilTagEstimator
 
 
@@ -22,9 +23,20 @@ def build_parser():
     parser.add_argument("--image", required=True, help="Input image path.")
     parser.add_argument("--config", default=None, help="Release config JSON path.")
     parser.add_argument("--output", default=None, help="Optional output JSON path.")
+    parser.add_argument("--roi", default=None, help="检测 ROI，格式 x,y,w,h。")
+    parser.add_argument("--debug-image", default=None, help="保存带检测结果标注的调试图。")
     parser.add_argument("--json", action="store_true", help="Print full JSON result.")
     parser.add_argument("--compact", action="store_true", help="Use compact JSON.")
     return parser
+
+
+def _parse_roi(value):
+    if not value:
+        return None
+    parts = [part.strip() for part in value.split(",")]
+    if len(parts) != 4:
+        raise SystemExit("--roi 格式应为 x,y,w,h")
+    return tuple(int(float(part)) for part in parts)
 
 
 def _print_summary(result):
@@ -56,7 +68,7 @@ def main(argv=None):
 
     config = load_config(args.config)
     estimator = AprilTagEstimator(config)
-    result = estimator.process_frame(frame)
+    result = estimator.process_frame(frame, roi=_parse_roi(args.roi))
     data = result.to_dict()
 
     if args.output:
@@ -65,6 +77,10 @@ def main(argv=None):
             os.makedirs(out_dir, exist_ok=True)
         with open(args.output, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=None if args.compact else 2, ensure_ascii=False)
+
+    if args.debug_image:
+        debug = draw_result(frame, result, copy=True)
+        cv2.imwrite(args.debug_image, debug)
 
     if args.json:
         print(json.dumps(data, indent=None if args.compact else 2, ensure_ascii=False))

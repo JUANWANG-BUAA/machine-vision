@@ -125,12 +125,75 @@ class DetectionConfig:
 
     preprocess: str = "none"
     corner_refine: bool = True
+    roi: Optional[List[int]] = None
+    dynamic_roi_enabled: bool = False
+    dynamic_roi_expand: float = 1.5
+    dynamic_roi_miss_fallback: int = 3
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "DetectionConfig":
+        roi = data.get("roi")
+        if roi is not None:
+            if len(roi) != 4:
+                raise ValueError("detection.roi must be null or [x, y, w, h]")
+            roi = [int(x) for x in roi]
+        dynamic_roi = data.get("dynamic_roi", {})
         return DetectionConfig(
             preprocess=str(data.get("preprocess", "none")),
             corner_refine=bool(data.get("corner_refine", True)),
+            roi=roi,
+            dynamic_roi_enabled=bool(dynamic_roi.get("enabled", False)),
+            dynamic_roi_expand=float(dynamic_roi.get("expand", 1.5)),
+            dynamic_roi_miss_fallback=int(dynamic_roi.get("miss_fallback", 3)),
+        )
+
+
+@dataclass(frozen=True)
+class SelectionConfig:
+    """多目标输出策略。
+
+    sort_by:
+        none/detected: 保持检测器返回顺序
+        tag_id: 按标签 ID 升序
+        area: 按像素面积从大到小
+        distance: 按 PnP 欧几里得距离从近到远
+    max_tags 为 None 或 <=0 时表示不限制输出数量。
+    """
+
+    sort_by: str = "distance"
+    max_tags: Optional[int] = 1
+
+    @staticmethod
+    def from_dict(data: Dict[str, Any]) -> "SelectionConfig":
+        max_tags = data.get("max_tags", 1)
+        if max_tags is not None:
+            max_tags = int(max_tags)
+        return SelectionConfig(
+            sort_by=str(data.get("sort_by", "distance")),
+            max_tags=max_tags,
+        )
+
+
+@dataclass(frozen=True)
+class DistanceCorrectionConfig:
+    """距离线性校正配置。
+
+    公式为 corrected = (raw - intercept_m) / slope。默认关闭。
+    apply_to 可选 distance/depth/both。
+    """
+
+    enabled: bool = False
+    slope: float = 1.0
+    intercept_m: float = 0.0
+    apply_to: str = "distance"
+
+    @staticmethod
+    def from_dict(data: Dict[str, Any]) -> "DistanceCorrectionConfig":
+        return DistanceCorrectionConfig(
+            enabled=bool(data.get("enabled", False)),
+            slope=float(data.get("slope", 1.0)),
+            intercept_m=float(data.get("intercept_m", 0.0)),
+            apply_to=str(data.get("apply_to", "distance")),
         )
 
 
@@ -138,11 +201,11 @@ class DetectionConfig:
 class PoseConfig:
     """PnP 位姿估计配置。"""
 
-    pnp_flag: str = "IPPE_SQUARE"
+    pnp_flag: str = "ITERATIVE"
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "PoseConfig":
-        return PoseConfig(pnp_flag=str(data.get("pnp_flag", "IPPE_SQUARE")))
+        return PoseConfig(pnp_flag=str(data.get("pnp_flag", "ITERATIVE")))
 
 
 @dataclass(frozen=True)
@@ -152,7 +215,9 @@ class VisionConfig:
     camera: CameraConfig
     tag: TagConfig
     detection: DetectionConfig
+    selection: SelectionConfig
     pose: PoseConfig
+    distance_correction: DistanceCorrectionConfig
     schema_version: str = "apriltag.release.config.v1"
 
     @staticmethod
@@ -161,7 +226,11 @@ class VisionConfig:
             camera=CameraConfig.from_dict(data["camera"]),
             tag=TagConfig.from_dict(data["tag"]),
             detection=DetectionConfig.from_dict(data.get("detection", {})),
+            selection=SelectionConfig.from_dict(data.get("selection", {})),
             pose=PoseConfig.from_dict(data.get("pose", {})),
+            distance_correction=DistanceCorrectionConfig.from_dict(
+                data.get("distance_correction", {})
+            ),
             schema_version=str(data.get("schema_version", "apriltag.release.config.v1")),
         )
 
