@@ -1,0 +1,39 @@
+{
+  "_comment": "release SDK 默认配置。demo 使用 camera_profiles/cam_1920x1080.json 的 1920x1080 内参和畸变参数。",
+  "schema_version": "apriltag.release.config.v1",
+  "camera": {
+    "_comment": "image_width/image_height 是标定参考分辨率；运行时 K 会按输入帧分辨率自动缩放。默认不去畸变，PnP 直接使用 dist_coeffs，实时性更好。",
+    "name": "cam_1920x1080_demo",
+    "image_width": 1920,
+    "image_height": 1080,
+    "K": [
+      [1694.2494370992247, 0.0, 1013.6831190619754],
+      [0.0, 1694.2494370992247, 502.9554053455897],
+      [0.0, 0.0, 1.0]
+    ],
+    "dist_coeffs": [
+      -0.3844898212824132,
+      0.07738739690114595,
+      0.0,
+      0.0,
+      0.170023146174484
+    ],
+    "undistort": false,
+    "undistort_alpha": 1.0
+  },
+  "tag": {
+    "_comment": "size_m 必须等于实际打印出来的 AprilTag 外框边长，单位米。",
+    "family": "DICT_APRILTAG_36h11",
+    "size_m": 0.1,
+    "target_ids": [0]
+  },
+  "detection": {
+    "_comment": "preprocess 可选 none/bilateral/gaussian/median；corner_refine 会启用亚像素角点精化。",
+    "preprocess": "none",
+    "corner_refine": true
+  },
+  "pose": {
+    "_comment": "默认使用 ITERATIVE，与实验管线 pipeline_config.json 的 pnp 配置保持一致。",
+    "pnp_flag": "ITERATIVE"
+  }
+}
