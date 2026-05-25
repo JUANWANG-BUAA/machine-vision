@@ -113,3 +113,7 @@ conda run -n cv python -m release.cli --image data/real_distance/d050_001.jpg --
 生成数据、调试图、评估结果和本地采集素材不纳入版本控制。`.gitignore` 已覆盖：
 
 `data/calib*/`, `data/dataset/`, `data/debug/`, `data/results/`, `data/results*.json`, `data/real/`, `data/review/`, `data/verify/`, `data/undistort_compare*/`, `*.docx`。
+
+## License
+
+Project source code is released under the [MIT License](./LICENSE). Third-party dependencies are distributed under their own licenses.
