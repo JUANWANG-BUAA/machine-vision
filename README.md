@@ -22,6 +22,19 @@ conda run -n cv python run.py
 | `"camera"` | 实时摄像头检测预览 | 控制台位姿输出，可选 OpenCV 窗口 |
 | `"synthetic"` | 合成数据生成、检测和评估 | `data/dataset/`, `data/results/` |
 
+## 演示素材
+
+演示图片由 `examples/generate_demo_assets.py` 生成，源数据来自仓库内的仿真样本和真实距离样本。
+
+| 场景 | 预览 |
+| --- | --- |
+| 仿真图像检测：角点、bbox、PnP 坐标轴、tvec/rvec、重投影误差 | <img src="examples/assets/synthetic_detection.jpg" width="360"> |
+| 真实图像检测：实际实验箱图像、距离、深度和姿态信息 | <img src="examples/assets/real_detection.jpg" width="360"> |
+| 动态 ROI 与周期全图扫描 | <img src="examples/assets/roi_full_scan_sequence.jpg" width="520"> |
+| 多 tag 并集 ROI | <img src="examples/assets/multitag_union_roi.jpg" width="520"> |
+| 真实距离测量对比：测量散点和残差曲线 | <img src="examples/assets/distance_comparison.png" width="420"> |
+| 全图检测与 ROI 检测耗时对比：延迟、FPS 和 ROI 预览 | <img src="examples/assets/optimization_comparison.png" width="420"> |
+
 ## 常用配置
 
 示例：批量处理真实距离图像并生成统计结果。
@@ -50,6 +63,8 @@ CONFIG_OVERRIDES = {
 | --- | --- |
 | `run.py` | 主工作流入口。 |
 | `runner/` | 工作流封装：测量、统计、绘图、ROI 调试、性能测试、摄像头和合成实验调度。 |
+| `examples/` | 可直接运行的工作流示例。 |
+| `tests/` | 基于 `unittest` 的 smoke 和集成测试。 |
 | `release/` | 对外集成 SDK：配置、检测、PnP、动态 ROI、多 tag 输出、schema 和绘制接口。 |
 | `vision/` | 共享视觉模块：相机、检测、几何、PnP、绘制和测距算法注册。 |
 | `experiment/` | 合成数据实验链路：配置、数据生成、检测、评估和 pipeline。 |
@@ -91,6 +106,10 @@ if result.detected:
 ## 内部模块命令
 
 ```bash
+python examples/run_single_image.py
+python examples/run_folder_report.py
+python examples/run_roi_debug.py
+python examples/generate_demo_assets.py
 python -m vision.measure --image data/images/test_000.png
 python -m experiment.dataset --no-degrade
 python -m experiment.detect
@@ -103,6 +122,7 @@ python -m release.cli --image data/real_distance/d050_001.jpg --compact
 
 ```bash
 conda run -n cv python run.py
+conda run -n cv python -m unittest discover -s tests
 conda run -n cv python -c "from runner import RunSettings, run; run(RunSettings(task='roi_debug', output_dir='data/results/run_roi_test'))"
 conda run -n cv python -m compileall run.py runner release vision experiment sim calib tools
 conda run -n cv python -m release.cli --image data/real_distance/d050_001.jpg --compact
