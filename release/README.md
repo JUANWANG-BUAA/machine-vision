@@ -1,8 +1,8 @@
 # Release SDK
 
-`release/` 是对外集成层：输入 OpenCV BGR 图像，输出 AprilTag 检测、距离、6DOF 位姿、ROI 元数据。外部小车、机器人、ROS、视频流服务优先依赖这里，不直接调用 `runner/` 或 `experiment/`。
+`release/` 提供稳定的 AprilTag 检测与位姿估计接口。输入为 OpenCV BGR 图像，输出包含 tag ID、角点、距离、6DOF 位姿、ROI 状态和耗时信息，适用于机器人、小车、ROS 节点和视频流服务集成。
 
-## 最小接口
+## 基本接口
 
 ```python
 from release import AprilTagEstimator, load_config
@@ -19,41 +19,41 @@ if result.detected:
     print(tag.tag_id, pose.depth_m, pose.distance_m, pose.tvec, pose.rvec)
 ```
 
-命令行 smoke test：
+命令行验证：
 
 ```bash
 python -m release.cli --image data/real_distance/d050_001.jpg --compact
 python -m release.cli --image data/real_distance/d050_001.jpg --debug-image /tmp/tag_debug.jpg
 ```
 
-## 默认配置
+## 配置要求
 
-`default_config.json` 是 demo 配置，不是通用相机参数。上车至少替换：
+`default_config.json` 使用项目内的示例相机参数。实际部署时应替换以下字段：
 
 | 字段 | 说明 |
 | --- | --- |
-| `camera.K` | 当前分辨率对应内参。SDK 会按输入帧尺寸缩放。 |
+| `camera.K` | 标定分辨率下的相机内参矩阵。 |
 | `camera.dist_coeffs` | 标定得到的畸变参数。 |
-| `camera.image_width`, `camera.image_height` | 标定分辨率。 |
+| `camera.image_width`, `camera.image_height` | 标定图像分辨率。 |
 | `tag.family` | AprilTag 字典。 |
-| `tag.size_m` | 打印外框真实边长，单位 m。 |
+| `tag.size_m` | 实际打印外框边长，单位为米。 |
 
-默认实时策略：`camera.undistort=false`，不整帧 remap；PnP 直接使用 `dist_coeffs`，更适合实时系统。
+运行时若输入帧尺寸与标定分辨率不同，SDK 会按比例缩放 `K`。默认 `camera.undistort=false`，即不对整帧做 remap，而是在 PnP 中直接使用畸变参数。
 
 ## ROI 与多 Tag
 
 | 配置 | 行为 |
 | --- | --- |
-| `process_frame(frame, roi=(x,y,w,h))` | 只检测 ROI，角点自动映射回原图坐标。 |
-| `detection.roi` | 固定配置 ROI。 |
-| `detection.dynamic_roi.enabled=true` | 使用上一帧检测 bbox 外扩作为下一帧 ROI。 |
-| `detection.dynamic_roi.full_scan_interval=10` | 每 10 帧强制全图检测，发现 ROI 外新 tag，降低漏检。 |
-| `detection.dynamic_roi.miss_fallback=3` | 连续丢失后回退全图或固定 ROI。 |
-| `tag.target_ids=null` | 不按 ID 过滤。 |
+| `process_frame(frame, roi=(x,y,w,h))` | 只在指定 ROI 内检测，输出角点仍为原图坐标。 |
+| `detection.roi` | 固定 ROI。 |
+| `detection.dynamic_roi.enabled=true` | 根据上一帧检测结果生成下一帧 ROI。 |
+| `detection.dynamic_roi.full_scan_interval=10` | 每 10 帧执行一次全图检测，用于发现 ROI 外的新 tag。 |
+| `detection.dynamic_roi.miss_fallback=3` | 连续丢失后回退到全图或固定 ROI。 |
+| `tag.target_ids=null` | 不按 tag ID 过滤。 |
 | `selection.max_tags=null` | 输出所有目标 tag。 |
-| `selection.sort_by` | `detected`, `tag_id`, `area`, `distance`。 |
+| `selection.sort_by` | 支持 `detected`, `tag_id`, `area`, `distance`。 |
 
-动态 ROI 的下一帧区域是所有已检测 tag bbox 的外扩并集，不是单 tag 裁剪。
+动态 ROI 使用所有已检测 tag bbox 的外扩并集作为下一帧检测区域。
 
 ## 返回字段
 
@@ -93,7 +93,7 @@ pose.error
 payload = result.to_dict()
 ```
 
-控制建议：停车距离优先用 `pose.depth_m`；左右纠偏用 `pose.tvec[0]`；`pose.distance_m` 是相机到 tag 中心的欧几里得距离。
+控制侧通常使用 `pose.depth_m` 作为前向距离，使用 `pose.tvec[0]` 作为左右偏移。
 
 ## 配置骨架
 
@@ -142,9 +142,13 @@ payload = result.to_dict()
 }
 ```
 
-线性距离校正公式：`corrected = (raw - intercept_m) / slope`。
+线性距离校正公式：
 
-## Debug 绘制
+```text
+corrected = (raw - intercept_m) / slope
+```
+
+## 调试绘制
 
 ```python
 from release import draw_result
