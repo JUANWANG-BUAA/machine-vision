@@ -25,7 +25,7 @@
     "_comment": "size_m 必须等于实际打印出来的 AprilTag 外框边长，单位米。",
     "family": "DICT_APRILTAG_36h11",
     "size_m": 0.1,
-    "target_ids": [0]
+    "target_ids": null
   },
   "detection": {
     "_comment": "preprocess 可选 none/bilateral/gaussian/median；corner_refine 会启用亚像素角点精化。",
@@ -33,20 +33,25 @@
     "corner_refine": true,
     "roi": null,
     "dynamic_roi": {
-      "_comment": "动态 ROI 会用上一帧标签 bbox 外扩后作为下一帧检测区域；默认关闭，外部也可以用 process_frame(frame, roi=...) 手动传入。",
+      "_comment": "动态 ROI 会用上一帧所有目标 bbox 的并集外扩后作为下一帧检测区域；full_scan_interval 用于定期全图补检新目标。",
       "enabled": false,
       "expand": 1.5,
-      "miss_fallback": 3
+      "miss_fallback": 3,
+      "full_scan_interval": 10
     }
   },
   "selection": {
     "_comment": "多目标输出策略。sort_by 可选 detected/tag_id/area/distance；max_tags<=0 或 null 表示输出全部。",
     "sort_by": "distance",
-    "max_tags": 1
+    "max_tags": null
   },
   "pose": {
-    "_comment": "默认使用 ITERATIVE，与实验管线 pipeline_config.json 的 pnp 配置保持一致。",
-    "pnp_flag": "ITERATIVE"
+    "_comment": "默认使用稳定位姿：IPPE_SQUARE 候选筛选 + 时序跳变抑制；smooth_alpha=1 表示不额外平滑。",
+    "pnp_flag": "IPPE_SQUARE",
+    "stable": true,
+    "smooth_alpha": 1.0,
+    "max_rot_jump_deg": 45.0,
+    "max_trans_jump_m": 0.2
   },
   "distance_correction": {
     "_comment": "可选线性距离校正：corrected=(raw-intercept_m)/slope。默认关闭。",

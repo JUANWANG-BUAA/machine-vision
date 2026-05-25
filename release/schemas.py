@@ -43,6 +43,10 @@ class PoseResult:
     pnp_flag: str
     distance_corrected_m: Optional[float] = None
     depth_corrected_m: Optional[float] = None
+    candidates: Optional[int] = None
+    held: bool = False
+    jump_rot_deg: Optional[float] = None
+    jump_trans_m: Optional[float] = None
     error: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
@@ -56,6 +60,10 @@ class PoseResult:
             "rvec": _clean(self.rvec),
             "reprojection_error_px": self.reprojection_error_px,
             "pnp_flag": self.pnp_flag,
+            "candidates": self.candidates,
+            "held": self.held,
+            "jump_rot_deg": self.jump_rot_deg,
+            "jump_trans_m": self.jump_trans_m,
             "error": self.error,
         }
 

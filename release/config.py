@@ -1,7 +1,7 @@
 """release 包的配置加载模块。
 
 这里不依赖主项目的 pipeline_config.json。外部系统只需要提供一个
-release/default_config.json 同结构的配置文件，就可以独立使用 SDK。
+release/default_config.json 同结构的配置文件；视觉算法复用项目的 vision/。
 """
 
 from __future__ import annotations
@@ -129,6 +129,7 @@ class DetectionConfig:
     dynamic_roi_enabled: bool = False
     dynamic_roi_expand: float = 1.5
     dynamic_roi_miss_fallback: int = 3
+    dynamic_roi_full_scan_interval: int = 10
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "DetectionConfig":
@@ -145,6 +146,7 @@ class DetectionConfig:
             dynamic_roi_enabled=bool(dynamic_roi.get("enabled", False)),
             dynamic_roi_expand=float(dynamic_roi.get("expand", 1.5)),
             dynamic_roi_miss_fallback=int(dynamic_roi.get("miss_fallback", 3)),
+            dynamic_roi_full_scan_interval=int(dynamic_roi.get("full_scan_interval", 10)),
         )
 
 
@@ -161,11 +163,11 @@ class SelectionConfig:
     """
 
     sort_by: str = "distance"
-    max_tags: Optional[int] = 1
+    max_tags: Optional[int] = None
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "SelectionConfig":
-        max_tags = data.get("max_tags", 1)
+        max_tags = data.get("max_tags")
         if max_tags is not None:
             max_tags = int(max_tags)
         return SelectionConfig(
@@ -201,11 +203,21 @@ class DistanceCorrectionConfig:
 class PoseConfig:
     """PnP 位姿估计配置。"""
 
-    pnp_flag: str = "ITERATIVE"
+    pnp_flag: str = "IPPE_SQUARE"
+    stable: bool = True
+    smooth_alpha: float = 1.0
+    max_rot_jump_deg: float = 45.0
+    max_trans_jump_m: float = 0.20
 
     @staticmethod
     def from_dict(data: Dict[str, Any]) -> "PoseConfig":
-        return PoseConfig(pnp_flag=str(data.get("pnp_flag", "ITERATIVE")))
+        return PoseConfig(
+            pnp_flag=str(data.get("pnp_flag", "IPPE_SQUARE")),
+            stable=bool(data.get("stable", True)),
+            smooth_alpha=float(data.get("smooth_alpha", 1.0)),
+            max_rot_jump_deg=float(data.get("max_rot_jump_deg", 45.0)),
+            max_trans_jump_m=float(data.get("max_trans_jump_m", 0.20)),
+        )
 
 
 @dataclass(frozen=True)

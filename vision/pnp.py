@@ -193,7 +193,7 @@ def solve_pose_stable(corners, K, tag_size, dist_coeffs, previous_pose=None,
             pass
 
     res = solve_tag_pnp(corners, K, tag_size, dist_coeffs=dist_coeffs,
-                        flags="ITERATIVE")
+                        flags=flag)
     if res["distance_m"] is None:
         return res
     rvec = np.array(res["rvec"], dtype=np.float64).reshape(3, 1)
@@ -237,4 +237,3 @@ class PoseSmoother:
         if self.quat is None or self.tvec is None:
             return None
         return self.quat, self.tvec
-

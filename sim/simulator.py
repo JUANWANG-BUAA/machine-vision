@@ -20,7 +20,7 @@ import numpy as np
 import json
 import os
 import math
-from config import get_config
+from experiment.config import get_config
 
 
 def make_tag_image(tag_id=0, family=None, px_size=400):
@@ -35,7 +35,7 @@ def make_tag_image(tag_id=0, family=None, px_size=400):
         family = get_config().tag.family
     elif isinstance(family, str):
         # 如果传入字符串，转换为OpenCV常量
-        from config import TagConfig
+        from experiment.config import TagConfig
         family = TagConfig.TAG_FAMILIES.get(family, family)
 
     dictionary = cv2.aruco.getPredefinedDictionary(family)

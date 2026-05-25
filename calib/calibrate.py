@@ -7,10 +7,10 @@
     python -m calib.calibrate --images data/calib/*.jpg --pattern 9x6 --square 0.025
 
 输出:
-    camera_profiles/<name>.json   # 可被 detect_and_measure.py 加载
+    camera_profiles/<name>.json   # 可被 release/experiment 检测流程加载
 
 依赖:
-    opencv-python, numpy, camera_profile (项目内)
+    opencv-python, numpy, calib.profile (项目内)
 """
 
 import argparse
@@ -21,7 +21,7 @@ import sys
 import cv2
 import numpy as np
 
-from camera_profile import CameraProfile
+from calib.profile import CameraProfile
 
 
 def _parse_pattern(s: str):

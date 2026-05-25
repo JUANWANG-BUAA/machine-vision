@@ -87,7 +87,7 @@ pos_y = (cy - cy_center) / (height / 2)   # 正 = 下方
 测试集: 剩余的 yaw/pitch 数据（~15 张）
 ```
 
-类别不平衡问题: face_approach 的 z 值在 0.2~1.5 之间均匀分布，但 random 集集中在 0.3~1.0。验证时按距离分 band 评估，与 eval.py 现有逻辑一致。
+类别不平衡问题: face_approach 的 z 值在 0.2~1.5 之间均匀分布，但 random 集集中在 0.3~1.0。验证时按距离分 band 评估，与 experiment.evaluate 现有逻辑一致。
 
 ## 3. 网络结构
 
@@ -292,7 +292,7 @@ loss: CrossEntropyLoss          loss: MSELoss
 
 ### 6.1 集成方式
 
-训练好的模型注册到 `measure.py`，自动参与 `eval.py` 评估：
+训练好的模型注册到 `vision/measure.py`，自动参与 `experiment.evaluate` 评估：
 
 ```python
 _model_cache = None
@@ -316,7 +316,7 @@ register("cnn_pose", measure_cnn_pose, gt="eucl")
 
 ### 6.2 评估输出
 
-运行 `python eval.py` 后，`distance_cnn_pose` 跟 `distance_pnp`、`distance_pixel_ratio` 并列对比：
+运行 `python -m experiment.evaluate` 后，`distance_cnn_pose` 跟 `distance_pnp`、`distance_pixel_ratio` 并列对比：
 
 | Method | MAE(m) | RMSE(m) | Band1 | Band2 | Band3 |
 |---|---|---|---|---|---|
@@ -337,8 +337,8 @@ project root/
 │   ├── backbone.py                      # TinyBackbone、ResNet 封装
 │   ├── head.py                          # PoseHead
 │   ├── train.py                         # 训练循环、验证、checkpoint
-│   └── predict.py                       # 推理接口，供 measure.py 调用
-├── measure.py                           # 新增 register("cnn_pose", ...)
+│   └── predict.py                       # 推理接口，供 vision/measure.py 调用
+├── vision/measure.py                           # 新增 register("cnn_pose", ...)
 └── configs/
     └── train_cnn.json                   # 训练超参数配置
 ```

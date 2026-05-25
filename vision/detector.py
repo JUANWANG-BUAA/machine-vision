@@ -11,7 +11,7 @@ To add a new detector:
 
 import cv2
 
-from config import get_config
+from experiment.config import get_config
 
 
 # ── Detector registry ──────────────────────────────────────

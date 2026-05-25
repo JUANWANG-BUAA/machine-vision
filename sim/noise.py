@@ -2,7 +2,7 @@
 模拟真实相机成像退化
 ====================
 在合成图像上叠加传感器噪声、镜头畸变、离焦模糊、亮度抖动、JPEG 压缩伪影。
-用法: 作为 dataset_gen.py 的后处理步骤调用。
+用法: 作为 experiment.dataset 的后处理步骤调用。
 
 退化链路 (按成像顺序):
   镜头畸变 → 离焦模糊 → 传感器噪声 → 亮度抖动 → JPEG 压缩
@@ -12,7 +12,7 @@
 
 import cv2
 import numpy as np
-from config import get_config
+from experiment.config import get_config
 
 
 def apply_lens_distortion(img, K, config=None, rng=None):

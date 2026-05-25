@@ -11,52 +11,12 @@ from typing import Optional, Tuple
 
 import cv2
 import numpy as np
+from vision.camera import UndistortCache
 
 from .config import VisionConfig, load_config
 from .detector import create_detector, detect_tags
-from .pnp import solve_pose
+from .pnp import PoseSmoother, solve_pose
 from .schemas import FrameResult, TagResult
-
-
-class _UndistortCache:
-    """去畸变映射缓存。
-
-    initUndistortRectifyMap 比较耗时，视频流中分辨率和相机参数通常不变，
-    因此缓存 remap 所需的 map1/map2，避免每帧重复计算。
-    """
-
-    def __init__(self, alpha: float):
-        self.alpha = float(alpha)
-        self._key = None
-        self._map1 = None
-        self._map2 = None
-        self._new_K = None
-
-    def apply(self, frame_bgr, K, dist_coeffs):
-        h, w = frame_bgr.shape[:2]
-        if dist_coeffs is None or np.asarray(dist_coeffs).size == 0:
-            return frame_bgr, K
-
-        key = (
-            w,
-            h,
-            tuple(np.asarray(K, dtype=np.float64).reshape(-1)),
-            tuple(np.asarray(dist_coeffs, dtype=np.float64).reshape(-1)),
-            self.alpha,
-        )
-        if key != self._key:
-            self._new_K, _ = cv2.getOptimalNewCameraMatrix(
-                K, dist_coeffs, (w, h), self.alpha, (w, h)
-            )
-            self._map1, self._map2 = cv2.initUndistortRectifyMap(
-                K, dist_coeffs, None, self._new_K, (w, h), cv2.CV_16SC2
-            )
-            self._key = key
-
-        undistorted = cv2.remap(
-            frame_bgr, self._map1, self._map2, interpolation=cv2.INTER_LINEAR
-        )
-        return undistorted, self._new_K
 
 
 class AprilTagEstimator:
@@ -68,9 +28,11 @@ class AprilTagEstimator:
     def __init__(self, config: Optional[VisionConfig] = None):
         self.config = config or load_config()
         self.detector = create_detector(self.config)
-        self._undistorter = _UndistortCache(self.config.camera.undistort_alpha)
+        self._undistorter = UndistortCache(self.config.camera.undistort_alpha)
         self._last_roi = None
         self._miss_count = 0
+        self._frame_index = 0
+        self._pose_smoothers = {}
 
     def _prepare_frame(self, frame_bgr):
         h, w = frame_bgr.shape[:2]
@@ -136,10 +98,27 @@ class AprilTagEstimator:
             (nx, ny, nw, nh), image_width, image_height
         )
 
+    @staticmethod
+    def _expand_bboxes_to_roi(bboxes, image_width: int, image_height: int,
+                              expand: float):
+        """把多个 tag bbox 合并后外扩成下一帧动态 ROI。"""
+        if not bboxes:
+            return None
+        boxes = np.asarray(bboxes, dtype=np.float64).reshape(-1, 4)
+        x0 = np.min(boxes[:, 0])
+        y0 = np.min(boxes[:, 1])
+        x1 = np.max(boxes[:, 0] + boxes[:, 2])
+        y1 = np.max(boxes[:, 1] + boxes[:, 3])
+        return AprilTagEstimator._expand_bbox_to_roi(
+            (x0, y0, x1 - x0, y1 - y0), image_width, image_height, expand
+        )
+
     def reset_tracking(self):
         """清空动态 ROI 跟踪状态。外部切换目标或场景时可调用。"""
         self._last_roi = None
         self._miss_count = 0
+        self._frame_index = 0
+        self._pose_smoothers.clear()
 
     def _apply_distance_correction(self, pose):
         """按配置对 distance/depth 做可选线性校正。"""
@@ -206,9 +185,20 @@ class AprilTagEstimator:
         h, w = frame_bgr.shape[:2]
         ts = time.time() if timestamp is None else timestamp
         roi_source = "full"
+        self._frame_index += 1
+        full_scan_interval = self.config.detection.dynamic_roi_full_scan_interval
+        force_full_scan = (
+            roi is None
+            and self.config.detection.dynamic_roi_enabled
+            and full_scan_interval > 0
+            and self._frame_index % full_scan_interval == 0
+        )
         if roi is not None:
             roi_norm = self._normalize_roi(roi, w, h)
             roi_source = "argument"
+        elif force_full_scan:
+            roi_norm = None
+            roi_source = "full_scan"
         elif self.config.detection.dynamic_roi_enabled and self._last_roi is not None:
             roi_norm = self._normalize_roi(self._last_roi, w, h)
             roi_source = "dynamic"
@@ -256,6 +246,8 @@ class AprilTagEstimator:
                     "roi_source": roi_source,
                     "dynamic_roi": {
                         "enabled": self.config.detection.dynamic_roi_enabled,
+                        "frame_index": self._frame_index,
+                        "full_scan_interval": full_scan_interval,
                         "miss_count": self._miss_count,
                         "next_roi": self._last_roi,
                     },
@@ -282,12 +274,17 @@ class AprilTagEstimator:
             center = np.mean(corners, axis=0)
             bbox, area, avg_edge = self._tag_quality(corners)
             t0 = time.perf_counter()
+            smoother = self._pose_smoothers.setdefault(
+                tag_id,
+                PoseSmoother(alpha=max(0.0, min(1.0, self.config.pose.smooth_alpha))),
+            )
             pose = solve_pose(
                 corners,
                 K,
                 self.config.tag.size_m,
-                self.config.pose.pnp_flag,
+                self.config.pose,
                 dist_coeffs=dist_coeffs_for_pose,
+                smoother=smoother,
             )
             pnp_seconds += time.perf_counter() - t0
             pose = self._apply_distance_correction(pose)
@@ -302,6 +299,7 @@ class AprilTagEstimator:
                 pose=pose,
             ))
 
+        tracked_tags = tags
         tags = self._select_tags(tags)
 
         camera_info = {
@@ -337,6 +335,8 @@ class AprilTagEstimator:
                 "enabled": self.config.detection.dynamic_roi_enabled,
                 "expand": self.config.detection.dynamic_roi_expand,
                 "miss_fallback": self.config.detection.dynamic_roi_miss_fallback,
+                "full_scan_interval": full_scan_interval,
+                "frame_index": self._frame_index,
                 "miss_count": self._miss_count,
                 "next_roi": self._last_roi,
             },
@@ -368,8 +368,8 @@ class AprilTagEstimator:
 
         if self.config.detection.dynamic_roi_enabled:
             self._miss_count = 0
-            self._last_roi = self._expand_bbox_to_roi(
-                tags[0].bbox,
+            self._last_roi = self._expand_bboxes_to_roi(
+                [tag.bbox for tag in tracked_tags],
                 w,
                 h,
                 self.config.detection.dynamic_roi_expand,

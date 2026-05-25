@@ -1,66 +1,51 @@
 # Repository Guidelines
 
-## Project Structure & Module Organization
+## 项目结构
 
-This repository is a Python AprilTag monocular vision simulation and distance measurement pipeline. Core scripts live at the repository root:
+根目录保持轻量，只放 `run.py` 这个新人入口和少量项目级配置。
 
-- `pipeline_config.json`: single source of truth for camera, tag, dataset, detection, degradation, and output settings.
-- `config.py`: typed config loader used by all scripts.
-- `simulator.py`, `image_noise.py`, `dataset_gen.py`: synthetic image generation and camera degradation.
-- `measure.py`, `detect_and_measure.py`, `eval.py`, `visualize.py`: algorithm registry, detection pipeline, evaluation, and debug visualization.
-- `data/`: generated datasets and outputs. Important subdirectories include `data/images/`, `data/dataset/`, `data/results/`, and `data/debug/`.
+| 路径 | 职责 |
+| --- | --- |
+| `run.py` | 手写路径和选项的统一启动文件。 |
+| `runner/` | 用户流程封装：测量、评估、出图、ROI debug、benchmark、camera、synthetic。 |
+| `release/` | 对外 SDK，外部系统优先依赖这里。 |
+| `vision/` | 共享视觉算法；新增测距/位姿算法放 `vision/measure.py` 并注册。 |
+| `experiment/` | 合成数据实验链路。 |
+| `sim/` | 合成渲染和成像退化。 |
+| `calib/` | 相机标定、采集、去畸变、profile。 |
+| `tools/` | 可选交互工具。 |
+| `data/` | 本地数据和生成结果，默认不提交。 |
 
-There is no separate package directory or formal test directory at present.
-
-## Build, Test, and Development Commands
-
-Install dependencies:
+## 常用命令
 
 ```bash
 pip install -r requirements.txt
+python run.py
+python -m release.cli --image data/real_distance/d050_001.jpg --compact
+python -m vision.measure --image data/images/test_000.png
+python -m experiment.pipeline --steps gen detect eval
 ```
 
-Run the main workflow:
+## 验证命令
 
 ```bash
-python simulator.py
-python dataset_gen.py
-python measure.py --image data/images/test_000.png
-python detect_and_measure.py
-python eval.py
-python visualize.py --max-images 10
+python run.py
+python -c "from runner import RunSettings, run; run(RunSettings(task='roi_debug', output_dir='data/results/run_roi_test'))"
+python -m compileall run.py runner release vision experiment sim calib tools
+python -m release.cli --image data/real_distance/d050_001.jpg --compact
 ```
 
-Use `--config <path>` on pipeline scripts when testing alternate settings. `dataset_gen.py --no-degrade` is useful for clean baseline samples.
+## 开发规则
 
-## Coding Style & Naming Conventions
-
-Use Python 3.8+ with 4-space indentation. Prefer clear function names such as `measure_pixel_ratio` and `measure_my_algo`. Algorithm implementations belong in `measure.py` and must register themselves with:
+- Python 3.8+，4 空格缩进。
+- 保持根目录清爽；新增流程优先放进包内，而不是新增根脚本。
+- 配置优先放 `run.py` 的启动选项、`release/default_config.json` 或 `pipeline_config.json`，不要把相机、tag、路径散落硬编码。
+- 保持 TL, TR, BR, BL 角点顺序，仿真、检测、PnP 必须一致。
+- 算法注册格式：
 
 ```python
 register("my_algo", measure_my_algo, gt="depth")
 ```
 
-Keep configuration in `pipeline_config.json`; avoid hardcoded camera, tag, or output parameters in scripts. Preserve the TL, TR, BR, BL corner ordering used by simulator, detector, and PnP code.
-
-## Testing Guidelines
-
-No dedicated test framework is configured. Validate changes by running a focused single-image check, then the full pipeline:
-
-```bash
-python measure.py --image data/images/test_000.png
-python detect_and_measure.py
-python eval.py
-```
-
-For new algorithms, compare reported error against both clean and degraded datasets. Inspect `data/results/` and `data/debug/` outputs before submitting changes.
-
-## Commit & Pull Request Guidelines
-
-The current branch has no commits, so no repository-specific commit convention is established. Use concise imperative subjects, for example `Add PnP solver configuration`.
-
-Pull requests should describe the algorithm or pipeline behavior changed, list commands run, note any generated data updates, and include screenshots or annotated images when visualization output changes.
-
-## Security & Configuration Tips
-
-Do not commit large regenerated datasets unless required for review. Keep local experiment configs separate from `pipeline_config.json` unless the defaults intentionally change.
+- 修改 ROI、多 tag、PnP、schema 时，同时检查 `release/`、`runner/roi_debug.py` 和 `release/README.md`。
+- 不提交本地采集、标定图片、合成数据、结果、debug 图；可复用标定 JSON 留在 `camera_profiles/`。

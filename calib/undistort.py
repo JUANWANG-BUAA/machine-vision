@@ -16,7 +16,7 @@ import os
 import cv2
 import numpy as np
 
-from camera_profile import CameraProfile
+from calib.profile import CameraProfile
 
 
 def parse_pattern(value: str) -> tuple[int, int]:

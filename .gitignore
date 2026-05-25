@@ -9,13 +9,19 @@ build/
 # 编辑器
 .vscode/
 .idea/
+.DS_Store
+*.docx
 
 # Claude Code
 .claude/settings.local.json
 
 # 数据产物（可重新生成）
+data/calib*/
+data/dataset/
 data/debug/
 data/undistort_compare_*/
-data/results/report_*.json
-data/results/real_distance/evaluation_plot.png
-data/results/real_distance/pose_6dof_plot.png
+data/results/
+data/results*.json
+data/real/
+data/review/
+data/verify/
