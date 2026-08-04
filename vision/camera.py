@@ -1,5 +1,7 @@
 """Camera capture and undistortion helpers for live tools."""
 
+import sys
+
 import cv2
 import numpy as np
 
@@ -7,9 +9,13 @@ from vision.geometry import dist_coeffs_array
 
 
 def open_camera(index, width=None, height=None):
-    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-    if not cap.isOpened():
-        cap.release()
+    """Open a camera; CAP_DSHOW is only used on Windows."""
+    if sys.platform == "win32":
+        cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+        if not cap.isOpened():
+            cap.release()
+            cap = cv2.VideoCapture(index)
+    else:
         cap = cv2.VideoCapture(index)
     if width:
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
