@@ -4,7 +4,7 @@
 从一组棋盘格照片标定出 CameraProfile，保存为 JSON 文件。
 
 用法:
-    python -m calib.calibrate --images data/calib/*.jpg --pattern 9x6 --square 0.025
+    python -m calib.calibrate --images data/calib/*.jpg --pattern 9x6 --square 0.020
 
 输出:
     camera_profiles/<name>.json   # 可被 release/experiment 检测流程加载
@@ -19,17 +19,12 @@ import os
 import sys
 
 import cv2
-import numpy as np
 
+from calib.checkerboard import find_corners, make_object_points, parse_pattern
 from calib.profile import CameraProfile
 
-
-def _parse_pattern(s: str):
-    """解析 '9x6' → (9, 6)"""
-    parts = s.strip().lower().split("x")
-    if len(parts) != 2:
-        raise ValueError(f"棋盘格规格格式错误：'{s}'，应为 行数x列数，例：9x6")
-    return int(parts[0]), int(parts[1])
+# Default directory for calibration output profiles.
+DEFAULT_OUTPUT_DIR = "camera_profiles"
 
 
 def _list_images(pattern: str) -> list[str]:
@@ -38,11 +33,6 @@ def _list_images(pattern: str) -> list[str]:
     if not paths:
         paths = sorted(glob.glob(os.path.join(pattern, "*")))
     return paths
-
-
-def _draw_corners(img, corners, pattern):
-    """在图上画出检测到的角点，用于调试"""
-    return cv2.drawChessboardCorners(img.copy(), pattern, corners, True)
 
 
 def calibrate_checkerboard(
@@ -58,7 +48,7 @@ def calibrate_checkerboard(
 
     Args:
         image_paths: 棋盘格图像路径列表
-        pattern: 内角点数目 (rows, cols)，如 (9, 6)
+        pattern: 内角点规格 (cols, rows)，即 OpenCV patternSize，如 (9, 6)
         square_size_m: 棋盘格方格边长（米）
         fix_aspect: 固定 fx/fy 比率
         zero_tangent: 假设切向畸变 p1=p2=0
@@ -71,13 +61,9 @@ def calibrate_checkerboard(
     Raises:
         ValueError: 有效图像不足
     """
-    rows, cols = pattern
+    cols, rows = pattern
     # 世界坐标：棋盘格平面上角点的 3D 位置（Z=0）
-    obj_point = np.zeros((rows * cols, 3), dtype=np.float32)
-    obj_point[:, :2] = np.mgrid[0:rows, 0:cols].T.reshape(-1, 2) * square_size_m
-
-    # 亚像素角点精化参数
-    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
+    obj_point = make_object_points(pattern, square_size_m)
 
     obj_points = []   # 3D 点（世界坐标）
     img_points = []   # 2D 点（像素坐标）
@@ -92,15 +78,14 @@ def calibrate_checkerboard(
             continue
 
         gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        found, corners = cv2.findChessboardCorners(gray, (rows, cols), None)
+        found, corners = find_corners(gray, pattern)
 
         if not found:
             failed_images.append((path, "未检测到角点"))
             continue
 
-        corners_sub = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), criteria)
         obj_points.append(obj_point)
-        img_points.append(corners_sub)
+        img_points.append(corners)
         good_images.append(path)
 
         if h == 0:
@@ -110,7 +95,7 @@ def calibrate_checkerboard(
     if n_good < 3:
         raise ValueError(
             f"有效图像不足（{n_good}/3），无法标定。"
-            f"请检查棋盘格规格 ({rows}x{cols}) 与拍摄角度。"
+            f"请检查棋盘格规格 ({cols}x{rows}) 与拍摄角度。"
         )
 
     if verbose:
@@ -162,11 +147,13 @@ def _build_parser():
     parser.add_argument("--images", required=True,
                         help="棋盘格图片路径（glob 或目录）")
     parser.add_argument("--pattern", default="9x6",
-                        help='内角点行列数，如 "9x6" (默认: 9x6)')
-    parser.add_argument("--square", type=float, default=0.025,
-                        help="棋盘格方格边长，单位米 (默认: 0.025)")
+                        help='内角点规格 "<列数>x<行数>"（每行角点数x每列角点数），如 "9x6" (默认: 9x6)')
+    parser.add_argument("--square", type=float, default=0.020,
+                        help="棋盘格方格边长，单位米 (默认: 0.020)")
     parser.add_argument("--output", default=None,
-                        help="输出路径 (默认: camera_profiles/<name>.json)")
+                        help="输出路径 (默认: <output-dir>/<name>.json)")
+    parser.add_argument("--output-dir", default=DEFAULT_OUTPUT_DIR,
+                        help=f"默认输出目录 (默认: {DEFAULT_OUTPUT_DIR})")
     parser.add_argument("--no-fix-aspect", action="store_true",
                         help="不固定 fx/fy 比率")
     parser.add_argument("--no-zero-tangent", action="store_true",
@@ -187,7 +174,10 @@ def main():
         print(f"[ERROR] 未找到图片: {args.images}")
         sys.exit(1)
 
-    pattern = _parse_pattern(args.pattern)
+    try:
+        pattern = parse_pattern(args.pattern)
+    except ValueError as e:
+        parser.error(str(e))
     square_size_m = args.square
 
     print("=" * 60)
@@ -210,15 +200,14 @@ def main():
     # 保存角点标注图（可选）
     if args.debug_dir:
         os.makedirs(args.debug_dir, exist_ok=True)
-        rows, cols = pattern
         for path in image_paths:
             img = cv2.imread(path)
             if img is None:
                 continue
             gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-            found, corners = cv2.findChessboardCorners(gray, (rows, cols), None)
+            found, corners = find_corners(gray, pattern)
             if found:
-                vis = _draw_corners(img, corners, (rows, cols))
+                vis = cv2.drawChessboardCorners(img.copy(), pattern, corners, True)
                 out_path = os.path.join(args.debug_dir, os.path.basename(path))
                 cv2.imwrite(out_path, vis)
         print(f"  角点标注图已保存至: {args.debug_dir}/")
@@ -226,8 +215,8 @@ def main():
     # 确定输出路径
     out_path = args.output
     if out_path is None:
-        os.makedirs("camera_profiles", exist_ok=True)
-        out_path = f"camera_profiles/{profile.name}.json"
+        os.makedirs(args.output_dir, exist_ok=True)
+        out_path = os.path.join(args.output_dir, f"{profile.name}.json")
         # 防止覆盖：如果默认路径已存在，加 _1, _2 后缀
         if os.path.exists(out_path):
             base, ext = os.path.splitext(out_path)

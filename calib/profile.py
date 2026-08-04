@@ -62,14 +62,22 @@ class CameraProfile:
 
     @staticmethod
     def load(path: str) -> "CameraProfile":
+        """Load a profile from JSON.
+
+        Raises:
+            FileNotFoundError: profile file does not exist.
+            ValueError: profile file is not valid JSON.
+        """
         import os
         if not os.path.isfile(path):
-            raise SystemExit(f"[ERROR] Camera profile not found: {path}")
+            raise FileNotFoundError(f"[ERROR] Camera profile not found: {path}")
         try:
             with open(path, "r") as f:
                 d = json.load(f)
         except json.JSONDecodeError as e:
-            raise SystemExit(f"[ERROR] Invalid JSON in camera profile: {path}\n  {e}")
+            raise ValueError(
+                f"[ERROR] Invalid JSON in camera profile: {path}\n  {e}"
+            ) from e
         d["K"] = np.array(d["K"], dtype=np.float64)
         return CameraProfile(**d)
 

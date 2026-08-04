@@ -16,44 +16,34 @@ import os
 import cv2
 import numpy as np
 
+from calib.checkerboard import find_corners, make_object_points
+from calib.checkerboard import parse_pattern as _parse_pattern
 from calib.profile import CameraProfile
+from vision.drawing import draw_text
 
 
 def parse_pattern(value: str) -> tuple[int, int]:
-    parts = value.lower().strip().split("x")
-    if len(parts) != 2:
-        raise argparse.ArgumentTypeError("pattern must look like 9x6")
-    return int(parts[0]), int(parts[1])
+    """argparse type wrapper around checkerboard.parse_pattern."""
+    try:
+        return _parse_pattern(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
 
 
 def list_images(path_or_glob: str) -> list[str]:
-    paths = sorted(glob.glob(path_or_glob))
-    if not paths and os.path.isdir(path_or_glob):
-        exts = ("*.jpg", "*.jpeg", "*.png", "*.bmp", "*.tiff")
+    # A plain directory must be scanned for images directly; globbing the
+    # directory path itself only matches the directory entry, which the
+    # extension filter then drops. Mirrors runner.common.collect_images.
+    exts = (".jpg", ".jpeg", ".png", ".bmp", ".tiff")
+    if os.path.isdir(path_or_glob):
+        paths = []
         for ext in exts:
-            paths.extend(glob.glob(os.path.join(path_or_glob, ext)))
-        paths = sorted(paths)
-    return [
-        p for p in paths
-        if os.path.splitext(p)[1].lower() in {".jpg", ".jpeg", ".png", ".bmp", ".tiff"}
-    ]
-
-
-def make_object_points(pattern: tuple[int, int], square_size: float) -> np.ndarray:
-    cols, rows = pattern
-    objp = np.zeros((cols * rows, 3), dtype=np.float32)
-    objp[:, :2] = np.mgrid[0:cols, 0:rows].T.reshape(-1, 2) * square_size
-    return objp
-
-
-def find_corners(gray: np.ndarray, pattern: tuple[int, int]):
-    flags = cv2.CALIB_CB_ADAPTIVE_THRESH + cv2.CALIB_CB_NORMALIZE_IMAGE
-    found, corners = cv2.findChessboardCorners(gray, pattern, flags)
-    if not found:
-        return False, None
-    criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
-    corners = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), criteria)
-    return True, corners
+            paths.extend(glob.glob(os.path.join(path_or_glob, f"*{ext}")))
+    else:
+        paths = glob.glob(path_or_glob)
+    return sorted(
+        {p for p in paths if os.path.splitext(p)[1].lower() in exts}
+    )
 
 
 def solve_error(objp, corners, K, dist_coeffs):
@@ -66,24 +56,14 @@ def solve_error(objp, corners, K, dist_coeffs):
     return float(np.mean(err)), rvec, tvec
 
 
-def undistort_image(img, K, dist_coeffs):
+def undistort_image(img, K, dist_coeffs, new_K=None, roi=None):
     h, w = img.shape[:2]
     dc = np.array(dist_coeffs, dtype=np.float64)
-    new_K, roi = cv2.getOptimalNewCameraMatrix(K, dc, (w, h), alpha=1.0, newImgSize=(w, h))
+    if new_K is None:
+        new_K, roi = cv2.getOptimalNewCameraMatrix(
+            K, dc, (w, h), alpha=1.0, newImgSize=(w, h))
     undistorted = cv2.undistort(img, K, dc, None, new_K)
     return undistorted, new_K, roi
-
-
-def draw_text(img, lines, origin=(12, 26)):
-    out = img.copy()
-    x, y = origin
-    for line in lines:
-        cv2.putText(out, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.58,
-                    (0, 0, 0), 4, cv2.LINE_AA)
-        cv2.putText(out, line, (x, y), cv2.FONT_HERSHEY_SIMPLEX, 0.58,
-                    (255, 255, 255), 2, cv2.LINE_AA)
-        y += 24
-    return out
 
 
 def draw_corner_motion(img, original_corners, undistorted_points):
@@ -99,7 +79,7 @@ def draw_corner_motion(img, original_corners, undistorted_points):
     return out
 
 
-def process_image(path, profile, pattern, objp, out_dir, save_images):
+def process_image(path, profile, pattern, objp, out_dir, save_images, new_k_cache=None):
     img = cv2.imread(path)
     if img is None:
         return {"image": os.path.basename(path), "status": "read_failed"}
@@ -124,7 +104,12 @@ def process_image(path, profile, pattern, objp, out_dir, save_images):
     mean_shift = float(np.mean(shifts))
     max_shift = float(np.max(shifts))
 
-    undistorted_img, new_K, roi = undistort_image(img, K, dist)
+    # Reuse getOptimalNewCameraMatrix across images of the same size (same K).
+    cached = new_k_cache.get((w, h)) if new_k_cache is not None else None
+    new_K, roi = cached if cached else (None, None)
+    undistorted_img, new_K, roi = undistort_image(img, K, dist, new_K, roi)
+    if new_k_cache is not None and cached is None:
+        new_k_cache[(w, h)] = (new_K, roi)
     undist_gray = cv2.cvtColor(undistorted_img, cv2.COLOR_BGR2GRAY)
     found_u, corners_u = find_corners(undist_gray, pattern)
     err_undist_img = None
@@ -142,12 +127,12 @@ def process_image(path, profile, pattern, objp, out_dir, save_images):
             "Original",
             f"PnP err no dist: {err_uncal:.3f}px",
             f"PnP err with dist: {err_cal:.3f}px",
-        ])
+        ], origin=(12, 26), font_scale=0.58, line_step=24)
         undist_vis = draw_text(undist_vis, [
             "Undistorted image",
             f"PnP err no dist: {err_undist_img:.3f}px" if err_undist_img is not None else "Checkerboard not found",
             f"ROI: {roi}",
-        ])
+        ], origin=(12, 26), font_scale=0.58, line_step=24)
         pair = np.hstack([orig_vis, undist_vis])
         cv2.imwrite(os.path.join(out_dir, f"{name}_compare.jpg"), pair)
 
@@ -157,7 +142,7 @@ def process_image(path, profile, pattern, objp, out_dir, save_images):
             "red=raw, green=undistorted, blue=motion",
             f"mean shift: {mean_shift:.2f}px",
             f"max shift: {max_shift:.2f}px",
-        ])
+        ], origin=(12, 26), font_scale=0.58, line_step=24)
         cv2.imwrite(os.path.join(out_dir, f"{name}_corner_shift.jpg"), motion)
 
     return {
@@ -225,8 +210,8 @@ def write_csv(path, rows):
 def build_parser():
     parser = argparse.ArgumentParser(description="Compare undistortion effects")
     parser.add_argument("--images", default="data/calib/*.jpg", help="image glob or directory")
-    parser.add_argument("--profile", default="camera_profiles/calib_000.json",
-                        help="CameraProfile JSON")
+    parser.add_argument("--profile", required=True,
+                        help="CameraProfile JSON (required)")
     parser.add_argument("--pattern", type=parse_pattern, default=parse_pattern("9x6"))
     parser.add_argument("--square", type=float, default=0.020,
                         help="checkerboard square size in meters")
@@ -245,8 +230,10 @@ def main():
         raise SystemExit(f"No images found: {args.images}")
 
     objp = make_object_points(args.pattern, args.square)
+    new_k_cache = {}
     rows = [
-        process_image(p, profile, args.pattern, objp, args.output_dir, not args.no_images)
+        process_image(p, profile, args.pattern, objp, args.output_dir,
+                      not args.no_images, new_k_cache)
         for p in paths
     ]
     summary = summarize(rows)

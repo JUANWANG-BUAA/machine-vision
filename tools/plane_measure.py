@@ -13,51 +13,23 @@ Controls:
 
 import argparse
 import os
+import sys
 import time
 
 import cv2
 import numpy as np
 
+# Allow running as `python tools/plane_measure.py` from the repo root.
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _ROOT not in sys.path:
+    sys.path.insert(0, _ROOT)
+
 from calib.profile import CameraProfile
-from experiment.config import get_config
 from vision.camera import UndistortCache, open_camera
-from vision.detector import create_detector, detect_tag
+from vision.detector import create_aruco_detector, detect_tags
 from vision.drawing import draw_axes, draw_text
-from vision.geometry import dist_coeffs_array, tag_object_points
-from vision.pnp import PNP_FLAGS
-
-
-def ray_plane_intersection(uv, K, rvec, tvec):
-    """Ray from camera center through pixel uv, intersected with the tag plane.
-
-    Tag plane: defined by origin = tvec (tag center in camera frame),
-               normal = R[:, 2] (Z axis of tag = last column of R).
-
-    Returns 3D point in camera frame, or None if ray is parallel to plane.
-    """
-    R, _ = cv2.Rodrigues(np.array(rvec, dtype=np.float64).reshape(3, 1))
-    t = np.array(tvec, dtype=np.float64).reshape(3)
-
-    # Ray direction: K⁻¹ @ [u, v, 1]ᵀ  (in camera frame)
-    K_inv = np.linalg.inv(K)
-    ray_dir = K_inv @ np.array([uv[0], uv[1], 1.0], dtype=np.float64)
-    ray_dir = ray_dir / np.linalg.norm(ray_dir)
-
-    # Tag plane: normal n = R[:, 2], point on plane = t
-    n = R[:, 2]
-    denom = float(np.dot(ray_dir, n))
-
-    if abs(denom) < 1e-9:
-        return None  # ray parallel to plane
-
-    # Camera center is at (0,0,0). Ray: origin + s * dir, s >= 0.
-    # Plane eq: n · P = n · t
-    # n · (s * dir) = n · t  =>  s = (n · t) / (n · dir)
-    s = float(np.dot(t, n)) / denom
-    if s <= 0:
-        return None  # intersection behind camera
-
-    return ray_dir * s
+from vision.geometry import ray_plane_intersection
+from vision.pnp import solve_tag_pnp
 
 
 def point_distance_3d(p1, p2):
@@ -145,11 +117,119 @@ def on_mouse(event, x, y, flags, param):
         state["action"] = "clear_last"
 
 
-def main():
+def process_frame(frame, profile, detector, tag_size, pnp_flag="IPPE_SQUARE",
+                  preprocess="bilateral", raw_detect=False, undistorter=None,
+                  measurer=None, mouse_state=None, fps=0.0):
+    """Process one frame: rectify, detect the tag, solve pose, draw overlay.
+
+    Applies any pending mouse click in mouse_state to the measurer, then
+    renders markers, axes, measurement points and the info text.
+
+    Args:
+        frame: raw BGR frame.
+        profile: CameraProfile used for K scaling and distortion coeffs.
+        detector: ArUco detector from create_aruco_detector.
+        tag_size: tag edge length in meters.
+        pnp_flag: PnP flag name (see vision.pnp.PNP_FLAGS).
+        preprocess: detection preprocessing method name.
+        raw_detect: detect on the raw distorted frame instead of the
+                    undistorted one.
+        undistorter: UndistortCache (created when None and needed).
+        measurer: CoplanarMeasurer holding clicked points.
+        mouse_state: dict with pending_click/action entries.
+        fps: current FPS value for the info text.
+
+    Returns:
+        (display, tag_found): annotated image and whether a tag pose was
+        solved this frame.
+    """
+    h, w = frame.shape[:2]
+    raw_K = profile.get_scaled_K(w, h)
+    raw_dist_coeffs = profile.dist_coeffs
+
+    if raw_detect:
+        proc = frame
+        K = raw_K
+        dist_coeffs = raw_dist_coeffs
+    else:
+        if undistorter is None:
+            undistorter = UndistortCache(alpha=1.0)
+        proc, K = undistorter.apply(frame, raw_K, raw_dist_coeffs)
+        dist_coeffs = None
+
+    corners, ids, _ = detect_tags(proc, detector, preprocess=preprocess)
+    display = proc.copy()
+
+    tag_found = ids is not None and len(ids) > 0
+    tag_pose = None
+
+    if tag_found:
+        cv2.aruco.drawDetectedMarkers(display, corners, ids)
+        res = solve_tag_pnp(corners, K, tag_size,
+                            dist_coeffs=dist_coeffs, flags=pnp_flag)
+        if res["error"] is None and res["distance_m"] > 0:
+            rvec, tvec = res["rvec"], res["tvec"]
+            tag_pose = (rvec, tvec)
+            draw_axes(display, rvec, tvec, K, dist_coeffs, tag_size,
+                      thickness=2, label_offset=(4, -4))
+
+    # Handle mouse clicks
+    if mouse_state is not None:
+        if mouse_state.get("action") == "clear_last":
+            if measurer is not None:
+                measurer.clear_last()
+            mouse_state["action"] = None
+
+        if mouse_state.get("pending_click") is not None:
+            uv = mouse_state["pending_click"]
+            mouse_state["pending_click"] = None
+            if tag_pose is not None and measurer is not None:
+                rvec, tvec = tag_pose
+                success = measurer.add_click(uv, K, rvec, tvec)
+                if not success:
+                    print("  Click rejected (ray parallel to plane or behind camera)")
+
+    if measurer is not None:
+        measurer.draw(display)
+
+    # Build info text
+    lines = []
+    if tag_found:
+        dist_pnp = float(np.linalg.norm(tvec)) if tag_pose else 0
+        lines.append(f"TAG id={int(ids[0][0])}  dist={dist_pnp:.4f}m")
+    else:
+        lines.append("NO TAG - show the AprilTag to the camera")
+
+    if measurer is not None:
+        latest = measurer.latest_distance_mm()
+        total = measurer.total_distance_mm()
+        n_pts = len(measurer.points_2d)
+        if n_pts >= 2:
+            lines.append(f"Points: {n_pts}  last segment: {latest:.1f}mm  total span: {total:.1f}mm")
+        elif n_pts == 1:
+            lines.append(f"Points: {n_pts}  click second point to measure")
+        else:
+            lines.append("Click two points on the same plane as the tag")
+
+    lines.append(f"fps: {fps:.1f}  mode: {'raw' if raw_detect else 'undistorted'}")
+    draw_text(display, lines, ok=tag_found, font_scale=0.60,
+              line_step=26, copy=False)
+
+    return display, tag_found
+
+
+def build_parser():
     parser = argparse.ArgumentParser(description="Measure distances on AprilTag plane")
-    parser.add_argument("--camera", type=int, default=1)
-    parser.add_argument("--profile", default="camera_profiles/cam_1920x1080.json")
-    parser.add_argument("--config", default=None)
+    parser.add_argument("--camera", type=int, default=0)
+    parser.add_argument("--profile", required=True,
+                        help="CameraProfile JSON (required)")
+    parser.add_argument("--tag-size", type=float, default=0.1,
+                        help="tag edge length in meters (default: 0.1)")
+    parser.add_argument("--family", default="tag36h11",
+                        help="tag family name, e.g. tag36h11 (default: tag36h11)")
+    parser.add_argument("--preprocess", default="bilateral",
+                        choices=["none", "bilateral", "gaussian", "median"],
+                        help="detection preprocessing (default: bilateral)")
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--save-dir", default="data/plane_measure")
@@ -157,18 +237,20 @@ def main():
                         choices=["ITERATIVE", "P3P", "AP3P", "IPPE", "IPPE_SQUARE", "SQPNP"])
     parser.add_argument("--raw-detect", action="store_true",
                         help="detect on raw distorted frames instead of undistorted")
-    args = parser.parse_args()
+    return parser
 
-    cfg = get_config(args.config)
+
+def main():
+    args = build_parser().parse_args()
+
     profile = CameraProfile.load(args.profile)
     cap = open_camera(args.camera, args.width, args.height)
     if not cap.isOpened():
         raise SystemExit(f"Cannot open camera {args.camera}")
 
     os.makedirs(args.save_dir, exist_ok=True)
-    detector = create_detector(cfg, refine_subpix=True)
-    tag_size = cfg.tag.size
-    raw_dist_coeffs = profile.dist_coeffs
+    detector = create_aruco_detector(args.family, corner_refine=True)
+    tag_size = args.tag_size
     measurer = CoplanarMeasurer()
     saved = 0
     last_time = time.time()
@@ -179,11 +261,10 @@ def main():
     cv2.namedWindow("Measure on Plane")
     cv2.setMouseCallback("Measure on Plane", on_mouse, mouse_state)
 
-    pnp_flag = PNP_FLAGS.get(args.pnp_flag, cv2.SOLVEPNP_IPPE_SQUARE)
-
     print(f"Camera  : {args.camera}")
     print(f"Profile : {args.profile}")
     print(f"Tag size: {tag_size:.4f} m")
+    print(f"Family  : {args.family}")
     print(f"PnP flag: {args.pnp_flag}")
     print(f"Mode    : {'raw detect' if args.raw_detect else 'undistort frame'}")
     print()
@@ -206,72 +287,11 @@ def main():
             if dt > 0:
                 fps = 0.9 * fps + 0.1 * (1.0 / dt) if fps else 1.0 / dt
 
-            h, w = frame.shape[:2]
-            raw_K = profile.get_scaled_K(w, h)
-
-            if args.raw_detect:
-                proc = frame
-                K = raw_K
-                dist_coeffs = raw_dist_coeffs
-            else:
-                proc, K = undistorter.apply(frame, raw_K, raw_dist_coeffs)
-                dist_coeffs = None
-
-            corners, ids = detect_tag(proc, detector=detector, config=cfg)
-            display = proc.copy()
-
-            tag_found = ids is not None and len(ids) > 0
-            tag_pose = None
-
-            if tag_found:
-                cv2.aruco.drawDetectedMarkers(display, corners, ids)
-                obj_points = tag_object_points(tag_size)
-                img_points = corners[0].reshape(4, 2).astype(np.float64)
-                dc = dist_coeffs_array(dist_coeffs)
-                ok_pnp, rvec, tvec = cv2.solvePnP(
-                    obj_points, img_points, K, dc, flags=pnp_flag)
-                if ok_pnp and float(np.linalg.norm(tvec)) > 0:
-                    tag_pose = (rvec, tvec)
-                    draw_axes(display, rvec, tvec, K, dist_coeffs, tag_size,
-                              thickness=2, label_offset=(4, -4))
-
-            # Handle mouse clicks
-            if mouse_state.get("action") == "clear_last":
-                measurer.clear_last()
-                mouse_state["action"] = None
-
-            if mouse_state.get("pending_click") is not None:
-                uv = mouse_state["pending_click"]
-                mouse_state["pending_click"] = None
-                if tag_pose is not None:
-                    rvec, tvec = tag_pose
-                    success = measurer.add_click(uv, K, rvec, tvec)
-                    if not success:
-                        print("  Click rejected (ray parallel to plane or behind camera)")
-
-            measurer.draw(display)
-
-            # Build info text
-            lines = []
-            if tag_found:
-                dist_pnp = float(np.linalg.norm(tvec)) if tag_pose else 0
-                lines.append(f"TAG id={int(ids[0][0])}  dist={dist_pnp:.4f}m")
-            else:
-                lines.append("NO TAG - show the AprilTag to the camera")
-
-            latest = measurer.latest_distance_mm()
-            total = measurer.total_distance_mm()
-            n_pts = len(measurer.points_2d)
-            if n_pts >= 2:
-                lines.append(f"Points: {n_pts}  last segment: {latest:.1f}mm  total span: {total:.1f}mm")
-            elif n_pts == 1:
-                lines.append(f"Points: {n_pts}  click second point to measure")
-            else:
-                lines.append("Click two points on the same plane as the tag")
-
-            lines.append(f"fps: {fps:.1f}  mode: {'raw' if args.raw_detect else 'undistorted'}")
-            draw_text(display, lines, ok=tag_found, font_scale=0.60,
-                      line_step=26, copy=False)
+            display, _ = process_frame(
+                frame, profile, detector, tag_size,
+                pnp_flag=args.pnp_flag, preprocess=args.preprocess,
+                raw_detect=args.raw_detect, undistorter=undistorter,
+                measurer=measurer, mouse_state=mouse_state, fps=fps)
 
             cv2.imshow("Measure on Plane", display)
 

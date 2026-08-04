@@ -18,12 +18,17 @@ import time
 import cv2
 import numpy as np
 
+from calib.checkerboard import find_corners
+from calib.checkerboard import parse_pattern as _parse_pattern
+from vision.camera import open_camera
+
 
 def parse_pattern(value: str) -> tuple[int, int]:
-    parts = value.lower().strip().split("x")
-    if len(parts) != 2:
-        raise argparse.ArgumentTypeError("pattern must look like 9x6")
-    return int(parts[0]), int(parts[1])
+    """argparse type wrapper around checkerboard.parse_pattern."""
+    try:
+        return _parse_pattern(value)
+    except ValueError as e:
+        raise argparse.ArgumentTypeError(str(e))
 
 
 def next_index(out_dir: str, prefix: str) -> int:
@@ -41,24 +46,9 @@ def next_index(out_dir: str, prefix: str) -> int:
     return max_idx + 1
 
 
-def find_checkerboard(gray: np.ndarray, pattern: tuple[int, int]):
-    flags = cv2.CALIB_CB_EXHAUSTIVE + cv2.CALIB_CB_ACCURACY
-    if hasattr(cv2, "findChessboardCornersSB"):
-        found, corners = cv2.findChessboardCornersSB(gray, pattern, flags)
-        if found:
-            return True, corners.astype(np.float32)
-
-    classic_flags = cv2.CALIB_CB_ADAPTIVE_THRESH + cv2.CALIB_CB_NORMALIZE_IMAGE
-    found, corners = cv2.findChessboardCorners(gray, pattern, classic_flags)
-    if found:
-        criteria = (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.001)
-        corners = cv2.cornerSubPix(gray, corners, (11, 11), (-1, -1), criteria)
-    return found, corners
-
-
 def assess_frame(frame: np.ndarray, pattern: tuple[int, int], args):
     gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-    found, corners = find_checkerboard(gray, pattern)
+    found, corners = find_corners(gray, pattern)
 
     blur = float(cv2.Laplacian(gray, cv2.CV_64F).var())
     mean = float(np.mean(gray))
@@ -117,18 +107,6 @@ def draw_overlay(frame: np.ndarray, ok: bool, metrics: dict, corners, pattern, s
                     color if line == status else (255, 255, 255), 2, cv2.LINE_AA)
         y += 30
     return view
-
-
-def open_camera(index: int, width: int | None, height: int | None):
-    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-    if not cap.isOpened():
-        cap.release()
-        cap = cv2.VideoCapture(index)
-    if width:
-        cap.set(cv2.CAP_PROP_FRAME_WIDTH, width)
-    if height:
-        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
-    return cap
 
 
 def build_parser():
