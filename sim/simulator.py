@@ -21,6 +21,8 @@ import json
 import os
 import math
 from experiment.config import get_config
+from vision.detector import resolve_family
+from vision.geometry import euler_to_R, tag_object_points
 
 
 def make_tag_image(tag_id=0, family=None, px_size=400):
@@ -28,48 +30,18 @@ def make_tag_image(tag_id=0, family=None, px_size=400):
 
     Args:
         tag_id: 标签ID
-        family: 标签族（OpenCV常量或字符串）
+        family: 标签族（OpenCV常量或字符串，默认从配置读取）
         px_size: 输出图像尺寸
     """
     if family is None:
         family = get_config().tag.family
-    elif isinstance(family, str):
-        # 如果传入字符串，转换为OpenCV常量
-        from experiment.config import TagConfig
-        family = TagConfig.TAG_FAMILIES.get(family, family)
+    family = resolve_family(family)
 
     dictionary = cv2.aruco.getPredefinedDictionary(family)
     tag_img = cv2.aruco.generateImageMarker(dictionary, tag_id, px_size)
     if len(tag_img.shape) == 2:
         tag_img = cv2.cvtColor(tag_img, cv2.COLOR_GRAY2BGR)
     return tag_img
-
-
-def euler_to_R(yaw_deg, pitch_deg, roll_deg):
-    """欧拉角转旋转矩阵
-
-    Args:
-        yaw_deg: 偏航角（度）
-        pitch_deg: 俯仰角（度）
-        roll_deg: 滚转角（度）
-    Returns:
-        R: 3x3旋转矩阵
-    """
-    yaw = np.radians(yaw_deg)
-    pitch = np.radians(pitch_deg)
-    roll = np.radians(roll_deg)
-    R_yaw = np.array([[np.cos(yaw), 0, -np.sin(yaw)],
-                      [0, 1, 0],
-                      [np.sin(yaw), 0, np.cos(yaw)]])
-    R_pitch = np.array([[1, 0, 0],
-                        [0, np.cos(pitch), np.sin(pitch)],
-                        [0, -np.sin(pitch), np.cos(pitch)]])
-    R_roll = np.array([[np.cos(roll), np.sin(roll), 0],
-                       [-np.sin(roll), np.cos(roll), 0],
-                       [0, 0, 1]])
-    R_flip = np.diag([1, -1, -1])
-    R = R_roll @ R_pitch @ R_yaw @ R_flip
-    return R
 
 
 def project_corners(tag_size, K, R, t):
@@ -85,13 +57,7 @@ def project_corners(tag_size, K, R, t):
         corners_3d: 3D角点坐标
         Z_C: 深度值
     """
-    S = tag_size
-    corners_3d = np.array([
-        [-S/2, S/2, 0],
-        [S/2, S/2, 0],
-        [S/2, -S/2, 0],
-        [-S/2, -S/2, 0]
-    ], dtype=np.float64)
+    corners_3d = tag_object_points(tag_size)
     corners_cam = (R @ (corners_3d - t).T).T
     Z_C = corners_cam[:, 2]
     # 保护除零
@@ -266,7 +232,7 @@ if __name__ == "__main__":
 
     config = get_config(args.config)
     if args.seed is not None:
-        config._raw["simulator"]["random_seed"] = args.seed
+        config.override("simulator", "random_seed", args.seed)
     tag_img = make_tag_image(0, family=config.tag.family)
 
     test_cases = [

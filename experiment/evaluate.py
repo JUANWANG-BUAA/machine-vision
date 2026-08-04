@@ -1,16 +1,18 @@
 import json
 import os
-import sys
-import io
-import math
 import cv2
 import numpy as np
 from vision.measure import METHODS
+from vision.geometry import rotation_to_euler_deg
 from experiment.config import get_config
 
-# 修复Windows下的中文编码问题
-if sys.platform == 'win32':
-    sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
+# Scale bands for stratified error analysis (avg tag edge length in px).
+SCALE_BANDS = [
+    (0, 40, "Band4/5 (<40px)"),
+    (40, 100, "Band3 (40-100px)"),
+    (100, 300, "Band2 (100-300px)"),
+    (300, 1000, "Band1 (300-1000px)"),
+]
 
 
 def _rotation_angle_error(rvec_est, rvec_gt):
@@ -25,59 +27,29 @@ def _rotation_angle_error(rvec_est, rvec_gt):
     return float(np.degrees(np.arccos(cos_angle)))
 
 
-def _rotation_to_euler_deg(rvec):
-    """将旋转向量转为 (yaw, pitch, roll) 度数，与 simulator.py 一致"""
+def _euler_from_rvec(rvec):
+    """Rotation vector -> (yaw, pitch, roll) degrees, simulator convention."""
     R, _ = cv2.Rodrigues(np.array(rvec, dtype=np.float64))
-    R_flip = np.diag([1, -1, -1])
-    # simulator: R = R_roll @ R_pitch @ R_yaw @ R_flip
-    # so R @ R_flip = R_roll @ R_pitch @ R_yaw
-    R_world = R @ R_flip
-    sp = -R_world[2, 1]
-    cp = math.sqrt(1 - min(sp * sp, 1.0))
-    if cp > 1e-6:
-        yaw = math.degrees(math.atan2(R_world[2, 0], R_world[2, 2]))
-        pitch = math.degrees(math.asin(sp))
-        roll = math.degrees(math.atan2(R_world[0, 1], R_world[1, 1]))
-    else:
-        pitch = math.degrees(math.copysign(math.pi / 2, sp))
-        yaw = 0.0
-        roll = math.degrees(math.atan2(-R_world[0, 2], R_world[0, 0]))
-    return yaw, pitch, roll
+    return rotation_to_euler_deg(R)
 
 
-def _translation_component_errors(tvec_est, gt_orient):
-    """计算平移分量的绝对误差"""
-    tx = abs(tvec_est[0])
-    ty = abs(tvec_est[1])
-    tz = tvec_est[2]
-    return {"tx": tx, "ty": ty, "tz": tz}
+def _gt_type(method):
+    """Ground-truth type of a registered method ('eucl' or 'depth')."""
+    return METHODS.get(method, {}).get("gt", "eucl")
 
 
-def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, output_path=None):
-    """对比检测结果与Ground Truth，输出误差统计
-
-    自动发现 results 中所有 distance_* 字段，
-    根据注册表中的 gt 类型选择对应的真值进行对比。
-    """
-    if config is None:
-        config = get_config()
-
-    if results_path is None:
-        results_path = os.path.join(config.pipeline.output_dir, "results.json")
-    if dataset_dir is None:
-        dataset_dir = config.pipeline.input_dir
-
-    with open(results_path, "r") as f:
-        results = json.load(f)
-
-    # 发现 results 中实际存在的 distance_* 方法
+def _discover_methods(results):
+    """Find all distance_* method names present in the results."""
     result_keys = set()
     for res in results.values():
         for k in res:
             if k.startswith("distance_"):
                 result_keys.add(k)
-    method_names = sorted(k.removeprefix("distance_") for k in result_keys)
+    return sorted(k.removeprefix("distance_") for k in result_keys)
 
+
+def build_records(results, dataset_dir, method_names):
+    """Join detection results with ground-truth annotations into records."""
     records = []
     for name, res in results.items():
         gt_path = os.path.join(dataset_dir, name + ".json")
@@ -108,8 +80,7 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
             rec["detected"] = True
             for m in method_names:
                 Z_m = res.get(f"distance_{m}")
-                gt_type = METHODS.get(m, {}).get("gt", "eucl") if m in METHODS else "eucl"
-                Z_gt = Z_gt_eucl if gt_type == "eucl" else Z_gt_depth
+                Z_gt = Z_gt_eucl if _gt_type(m) == "eucl" else Z_gt_depth
 
                 if Z_m is not None:
                     rec[f"Z_{m}"] = Z_m
@@ -130,24 +101,97 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
                     rec[f"gt_rvec_{m}"] = gt_rvec
                     rec[f"gt_orient_{m}"] = gt_orient
                     rec[f"angle_err_{m}"] = _rotation_angle_error(rvec_m, gt_rvec)
-                    if tvec_m is not None and gt_orient is not None:
-                        rec[f"t_err_{m}"] = _translation_component_errors(
-                            tvec_m, gt_orient)
 
         records.append(rec)
+    return records
 
-    # ── 统计 ──────────────────────────────────────────────
+
+def compute_method_stats(records, method_names):
+    """Compute all aggregate statistics (mean/max/RMSE/worst/band/pose)."""
     detected = [r for r in records if r["detected"]]
     failed = [r for r in records if not r["detected"]]
+
+    stats = {
+        "total": len(records),
+        "detected": detected,
+        "failed": failed,
+        "method_names": method_names,
+        "methods": {},
+        "pose_methods": [],
+    }
+
+    for m in method_names:
+        errs = [r[f"err_{m}_rel"] for r in detected
+                if r.get(f"err_{m}_rel") is not None]
+        entry = {"gt_type": _gt_type(m), "errs": errs}
+
+        if errs:
+            entry["mean"] = float(np.mean(errs))
+            entry["max"] = float(np.max(errs))
+            entry["rmse"] = float(np.sqrt(np.mean([e ** 2 for e in errs])))
+            worst = max(detected, key=lambda r: r.get(f"err_{m}_rel", 0))
+            entry["worst_name"] = worst["name"]
+            entry["worst_err"] = worst[f"err_{m}_rel"]
+
+        # 分层分析
+        bands = {}
+        for lo, hi, label in SCALE_BANDS:
+            subset = [r for r in detected if lo <= r["edge_px"] < hi]
+            if not subset:
+                continue
+            band_errs = [r[f"err_{m}_rel"] for r in subset
+                         if r.get(f"err_{m}_rel") is not None]
+            bands[label] = {"n": len(subset), "errs": band_errs}
+        entry["bands"] = bands
+
+        # 6DOF 位姿统计
+        angle_errs = [r[f"angle_err_{m}"] for r in detected
+                      if r.get(f"angle_err_{m}") is not None]
+        if angle_errs:
+            euler_samples = []
+            euler_errs = []
+            for r in detected:
+                rvec_m = r.get(f"rvec_{m}")
+                gt_orient = r.get(f"gt_orient_{m}")
+                if rvec_m is None or gt_orient is None:
+                    continue
+                est = _euler_from_rvec(rvec_m)
+                euler_samples.append((r, est))
+                euler_errs.append({
+                    "yaw": abs(est[0] - gt_orient["yaw"]),
+                    "pitch": abs(est[1] - gt_orient["pitch"]),
+                    "roll": abs(est[2] - gt_orient["roll"]),
+                })
+            entry["pose"] = {
+                "angle_errs": angle_errs,
+                "mean_angle": float(np.mean(angle_errs)),
+                "median_angle": float(np.median(angle_errs)),
+                "max_angle": float(np.max(angle_errs)),
+                "rmse_angle": float(np.sqrt(np.mean([e ** 2 for e in angle_errs]))),
+                "euler_samples": euler_samples,
+                "euler_errs": euler_errs,
+            }
+            stats["pose_methods"].append(m)
+
+        stats["methods"][m] = entry
+    return stats
+
+
+def print_report(stats, verbose=True):
+    """Print the human-readable evaluation report."""
+    total = stats["total"]
+    detected = stats["detected"]
+    failed = stats["failed"]
+    method_names = stats["method_names"]
 
     print(f"\n{'='*70}")
     print(f"  评估报告")
     print(f"{'='*70}")
-    print(f"  总样本数: {len(records)}")
-    if len(records) == 0:
+    print(f"  总样本数: {total}")
+    if total == 0:
         print(f"  无有效记录可评估")
         return
-    print(f"  检测成功: {len(detected)} ({len(detected)/len(records)*100:.1f}%)")
+    print(f"  检测成功: {len(detected)} ({len(detected)/total*100:.1f}%)")
     print(f"  检测失败: {len(failed)}")
     print(f"  算法    : {', '.join(method_names)}")
 
@@ -163,7 +207,6 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
     if verbose:
         header = f"  {'样本名':<25s} {'GT欧几/m':>8s} {'GT深度/m':>8s}"
         for m in method_names:
-            gt_tag = "深度" if METHODS.get(m, {}).get("gt") == "depth" else "欧几"
             header += f" {m+'/m':>8s} {m+'err':>7s}"
         print(f"\n{'─'*70}")
         print(header)
@@ -181,78 +224,52 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
 
     # ── 各算法汇总 ────────────────────────────────────────
     for m in method_names:
-        errs = [r[f"err_{m}_rel"] for r in detected
-                if r.get(f"err_{m}_rel") is not None]
-        if not errs:
+        entry = stats["methods"][m]
+        if not entry["errs"]:
             continue
-        gt_type = METHODS.get(m, {}).get("gt", "eucl") if m in METHODS else "eucl"
-        gt_label = "Z轴深度" if gt_type == "depth" else "欧几里得距离"
+        gt_label = "Z轴深度" if entry["gt_type"] == "depth" else "欧几里得距离"
         print(f"\n  ┌─ {m}  (GT: {gt_label}) ───────────────────────────")
-        print(f"  │  Mean relative error:  {np.mean(errs):.3f}%")
-        print(f"  │  Max  relative error:  {np.max(errs):.3f}%")
-        print(f"  │  RMSE (relative):      {np.sqrt(np.mean([e**2 for e in errs])):.3f}%")
-        worst = max(detected, key=lambda r: r.get(f"err_{m}_rel", 0))
-        print(f"  │  最差样本: {worst['name']}  "
-              f"(err={worst[f'err_{m}_rel']:.3f}%)")
+        print(f"  │  Mean relative error:  {entry['mean']:.3f}%")
+        print(f"  │  Max  relative error:  {entry['max']:.3f}%")
+        print(f"  │  RMSE (relative):      {entry['rmse']:.3f}%")
+        print(f"  │  最差样本: {entry['worst_name']}  "
+              f"(err={entry['worst_err']:.3f}%)")
         print(f"  └──────────────────────────────────────────────────")
 
     # ── 分层分析 ─────────────────────────────────────────
     print(f"\n  ┌─ Scale Band Analysis ────────────────────────────")
-    bands = [
-        (0, 40, "Band4/5 (<40px)"),
-        (40, 100, "Band3 (40-100px)"),
-        (100, 300, "Band2 (100-300px)"),
-        (300, 1000, "Band1 (300-1000px)"),
-    ]
-    for lo, hi, label in bands:
-        subset = [r for r in detected if lo <= r["edge_px"] < hi]
-        if subset:
-            parts = [f"n={len(subset)}"]
-            for m in method_names:
-                errs = [r[f"err_{m}_rel"] for r in subset
-                        if r.get(f"err_{m}_rel") is not None]
-                if errs:
-                    parts.append(f"{m}: mean={np.mean(errs):.3f}%")
-            print(f"  │  {label}: {', '.join(parts)}")
+    for lo, hi, label in SCALE_BANDS:
+        present = [m for m in method_names
+                   if label in stats["methods"][m]["bands"]]
+        if not present:
+            continue
+        n = stats["methods"][present[0]]["bands"][label]["n"]
+        parts = [f"n={n}"]
+        for m in method_names:
+            band = stats["methods"][m]["bands"].get(label)
+            if band and band["errs"]:
+                parts.append(f"{m}: mean={np.mean(band['errs']):.3f}%")
+        print(f"  │  {label}: {', '.join(parts)}")
     print(f"  └──────────────────────────────────────────────────")
 
     # ── 6DOF 位姿评估 ──────────────────────────────────────
-    pose_methods = [m for m in method_names
-                    if any(r.get(f"angle_err_{m}") is not None for r in detected)]
+    pose_methods = stats["pose_methods"]
     if pose_methods:
         print(f"\n{'='*70}")
         print(f"  6DOF 位姿评估")
         print(f"{'='*70}")
 
         for m in pose_methods:
-            angle_errs = [r[f"angle_err_{m}"] for r in detected
-                          if r.get(f"angle_err_{m}") is not None]
-            if not angle_errs:
-                continue
+            pose = stats["methods"][m]["pose"]
 
             print(f"\n  ┌─ {m} - 旋转误差 ────────────────────────────")
-            print(f"  │  Mean angle error : {np.mean(angle_errs):.3f}°")
-            print(f"  │  Median angle error: {np.median(angle_errs):.3f}°")
-            print(f"  │  Max  angle error : {np.max(angle_errs):.3f}°")
-            print(f"  │  RMSE angle error : {np.sqrt(np.mean([e**2 for e in angle_errs])):.3f}°")
+            print(f"  │  Mean angle error : {pose['mean_angle']:.3f}°")
+            print(f"  │  Median angle error: {pose['median_angle']:.3f}°")
+            print(f"  │  Max  angle error : {pose['max_angle']:.3f}°")
+            print(f"  │  RMSE angle error : {pose['rmse_angle']:.3f}°")
 
             # 欧拉角逐分量误差
-            euler_errs = []
-            for r in detected:
-                rvec_m = r.get(f"rvec_{m}")
-                gt_orient = r.get(f"gt_orient_{m}")
-                if rvec_m is None or gt_orient is None:
-                    continue
-                yaw_e, pitch_e, roll_e = _rotation_to_euler_deg(rvec_m)
-                yaw_g = gt_orient["yaw"]
-                pitch_g = gt_orient["pitch"]
-                roll_g = gt_orient["roll"]
-                euler_errs.append({
-                    "yaw": abs(yaw_e - yaw_g),
-                    "pitch": abs(pitch_e - pitch_g),
-                    "roll": abs(roll_e - roll_g),
-                })
-
+            euler_errs = pose["euler_errs"]
             if euler_errs:
                 yaw_errs = [e["yaw"] for e in euler_errs]
                 pitch_errs = [e["pitch"] for e in euler_errs]
@@ -266,12 +283,9 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
                 print(f"  │")
                 print(f"  │  {'样本名':<25s} {'GT yaw':>7s} {'GT pit':>7s} {'GT rol':>7s}"
                       f" {'Est yaw':>7s} {'Est pit':>7s} {'Est rol':>7s} {'Angle':>6s}")
-                for r in detected:
-                    rvec_m = r.get(f"rvec_{m}")
-                    gt_orient = r.get(f"gt_orient_{m}")
-                    if rvec_m is None or gt_orient is None:
-                        continue
-                    yaw_e, pitch_e, roll_e = _rotation_to_euler_deg(rvec_m)
+                for r, est in pose["euler_samples"]:
+                    gt_orient = r[f"gt_orient_{m}"]
+                    yaw_e, pitch_e, roll_e = est
                     ang = r.get(f"angle_err_{m}", 0)
                     print(f"  │  {r['name']:<25s} {gt_orient['yaw']:>7.1f} {gt_orient['pitch']:>7.1f} {gt_orient['roll']:>7.1f}"
                           f" {yaw_e:>7.1f} {pitch_e:>7.1f} {roll_e:>7.1f} {ang:>5.1f}°")
@@ -280,94 +294,107 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
 
     print()
 
-    # ── 保存报告 ─────────────────────────────────────
-    if output_path:
-        report = {
-            "summary": {
-                "total_samples": len(records),
-                "detected": len(detected),
-                "detection_rate_pct": round(len(detected) / len(records) * 100, 1) if records else 0,
-            },
-            "algorithms": {},
+
+def build_json_report(stats):
+    """Build the JSON-serializable evaluation report."""
+    total = stats["total"]
+    detected = stats["detected"]
+    failed = stats["failed"]
+    method_names = stats["method_names"]
+
+    report = {
+        "summary": {
+            "total_samples": total,
+            "detected": len(detected),
+            "detection_rate_pct": round(len(detected) / total * 100, 1) if total else 0,
+        },
+        "algorithms": {},
+    }
+
+    if failed:
+        report["summary"]["failed_samples"] = [r["name"] for r in failed]
+
+    for m in method_names:
+        entry = stats["methods"][m]
+        if not entry["errs"]:
+            continue
+        report["algorithms"][m] = {
+            "gt_type": entry["gt_type"],
+            "mean_err_pct": round(entry["mean"], 3),
+            "max_err_pct": round(entry["max"], 3),
+            "rmse_pct": round(entry["rmse"], 3),
+            "worst_sample": entry["worst_name"],
+            "worst_err_pct": round(entry["worst_err"], 3),
         }
 
-        if failed:
-            report["summary"]["failed_samples"] = [r["name"] for r in failed]
-
+    # 分层分析
+    scale_bands = {}
+    for lo, hi, label in SCALE_BANDS:
+        present = [m for m in method_names
+                   if label in stats["methods"][m]["bands"]]
+        if not present:
+            continue
+        band_entry = {"n": stats["methods"][present[0]]["bands"][label]["n"]}
         for m in method_names:
-            errs = [r[f"err_{m}_rel"] for r in detected
-                    if r.get(f"err_{m}_rel") is not None]
-            if not errs:
-                continue
-            gt_type = METHODS.get(m, {}).get("gt", "eucl") if m in METHODS else "eucl"
-            worst = max(detected, key=lambda r: r.get(f"err_{m}_rel", 0))
-            report["algorithms"][m] = {
-                "gt_type": gt_type,
-                "mean_err_pct": round(np.mean(errs), 3),
-                "max_err_pct": round(np.max(errs), 3),
-                "rmse_pct": round(np.sqrt(np.mean([e**2 for e in errs])), 3),
-                "worst_sample": worst["name"],
-                "worst_err_pct": round(worst[f"err_{m}_rel"], 3),
+            band = stats["methods"][m]["bands"].get(label)
+            if band and band["errs"]:
+                band_entry[m] = round(float(np.mean(band["errs"])), 3)
+        scale_bands[label] = band_entry
+    if scale_bands:
+        report["scale_bands"] = scale_bands
+
+    # 6DOF 位姿评估
+    pose_methods = stats["pose_methods"]
+    if pose_methods:
+        report["pose_6dof"] = {}
+        for m in pose_methods:
+            pose = stats["methods"][m]["pose"]
+            entry = {
+                "mean_angle_error_deg": round(pose["mean_angle"], 3),
+                "max_angle_error_deg": round(pose["max_angle"], 3),
+                "rmse_angle_error_deg": round(pose["rmse_angle"], 3),
             }
 
-        # 分层分析
-        bands_def = [
-            (0, 40, "Band4/5 (<40px)"),
-            (40, 100, "Band3 (40-100px)"),
-            (100, 300, "Band2 (100-300px)"),
-            (300, 1000, "Band1 (300-1000px)"),
-        ]
-        scale_bands = {}
-        for lo, hi, label in bands_def:
-            subset = [r for r in detected if lo <= r["edge_px"] < hi]
-            if not subset:
-                continue
-            entry = {"n": len(subset)}
-            for m in method_names:
-                errs = [r[f"err_{m}_rel"] for r in subset
-                        if r.get(f"err_{m}_rel") is not None]
-                if errs:
-                    entry[m] = round(np.mean(errs), 3)
-            scale_bands[label] = entry
-        if scale_bands:
-            report["scale_bands"] = scale_bands
-
-        # 6DOF 位姿评估
-        pose_methods = [m for m in method_names
-                        if any(r.get(f"angle_err_{m}") is not None for r in detected)]
-        if pose_methods:
-            report["pose_6dof"] = {}
-            for m in pose_methods:
-                angle_errs = [r[f"angle_err_{m}"] for r in detected
-                              if r.get(f"angle_err_{m}") is not None]
-                if not angle_errs:
-                    continue
-                entry = {
-                    "mean_angle_error_deg": round(np.mean(angle_errs), 3),
-                    "max_angle_error_deg": round(np.max(angle_errs), 3),
-                    "rmse_angle_error_deg": round(np.sqrt(np.mean([e**2 for e in angle_errs])), 3),
+            euler_errs = pose["euler_errs"]
+            if euler_errs:
+                entry["euler_errors"] = {
+                    "yaw_mean": round(float(np.mean([round(e["yaw"], 3) for e in euler_errs])), 3),
+                    "pitch_mean": round(float(np.mean([round(e["pitch"], 3) for e in euler_errs])), 3),
+                    "roll_mean": round(float(np.mean([round(e["roll"], 3) for e in euler_errs])), 3),
                 }
+            report["pose_6dof"][m] = entry
 
-                euler_errs = []
-                for r in detected:
-                    rvec_m = r.get(f"rvec_{m}")
-                    gt_orient = r.get(f"gt_orient_{m}")
-                    if rvec_m is None or gt_orient is None:
-                        continue
-                    yaw_e, pitch_e, roll_e = _rotation_to_euler_deg(rvec_m)
-                    euler_errs.append({
-                        "yaw": round(abs(yaw_e - gt_orient["yaw"]), 3),
-                        "pitch": round(abs(pitch_e - gt_orient["pitch"]), 3),
-                        "roll": round(abs(roll_e - gt_orient["roll"]), 3),
-                    })
-                if euler_errs:
-                    entry["euler_errors"] = {
-                        "yaw_mean": round(np.mean([e["yaw"] for e in euler_errs]), 3),
-                        "pitch_mean": round(np.mean([e["pitch"] for e in euler_errs]), 3),
-                        "roll_mean": round(np.mean([e["roll"] for e in euler_errs]), 3),
-                    }
-                report["pose_6dof"][m] = entry
+    return report
 
+
+def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, output_path=None):
+    """对比检测结果与Ground Truth，输出误差统计
+
+    自动发现 results 中所有 distance_* 字段，
+    根据注册表中的 gt 类型选择对应的真值进行对比。
+    """
+    if config is None:
+        config = get_config()
+
+    if results_path is None:
+        results_path = os.path.join(config.pipeline.output_dir, "results.json")
+    if dataset_dir is None:
+        dataset_dir = config.pipeline.input_dir
+
+    with open(results_path, "r") as f:
+        results = json.load(f)
+
+    method_names = _discover_methods(results)
+    records = build_records(results, dataset_dir, method_names)
+    stats = compute_method_stats(records, method_names)
+    print_report(stats, verbose=verbose)
+
+    if stats["total"] == 0 or not stats["detected"]:
+        return None
+
+    # ── 保存报告 ─────────────────────────────────────
+    if output_path:
+        report = build_json_report(stats)
         os.makedirs(os.path.dirname(output_path), exist_ok=True)
         with open(output_path, "w", encoding="utf-8") as f:
             json.dump(report, f, indent=2, ensure_ascii=False)
@@ -378,7 +405,13 @@ def evaluate(results_path=None, dataset_dir=None, verbose=True, config=None, out
 
 if __name__ == "__main__":
     import argparse
+    import io
+    import sys
     from datetime import datetime
+
+    # 修复Windows下的中文编码问题
+    if sys.platform == 'win32':
+        sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
     parser = argparse.ArgumentParser(description="AprilTag 评估")
     parser.add_argument("--config", default=None, help="配置文件路径")

@@ -15,6 +15,20 @@ import numpy as np
 from experiment.config import get_config
 
 
+def _stage_params(stage, config, rng):
+    """Resolve the (config, rng, params) boilerplate shared by apply_* stages.
+
+    Returns:
+        (config, rng, params): config with defaults applied, an rng
+        (np.random module when none given), and the stage's parameter dict.
+    """
+    if config is None:
+        config = get_config()
+    if rng is None:
+        rng = np.random
+    return config, rng, config.degradation.get_params(stage)
+
+
 def apply_lens_distortion(img, K, config=None, rng=None):
     """
     径向 + 切向畸变 (桶形畸变为主, 模拟广角/普通镜头)
@@ -26,12 +40,7 @@ def apply_lens_distortion(img, K, config=None, rng=None):
         config: 退化配置（可选）
         rng: numpy.random.RandomState（可选，用于可复现随机数）
     """
-    if config is None:
-        config = get_config()
-    if rng is None:
-        rng = np.random
-
-    params = config.degradation.get_params("lens_distortion")
+    config, rng, params = _stage_params("lens_distortion", config, rng)
     k1_range = params.get("k1_range", [-0.15, -0.05])
     k2_range = params.get("k2_range", [0.01, 0.06])
     p1_range = params.get("p1_range", [-0.005, 0.005])
@@ -68,12 +77,7 @@ def apply_defocus_blur(img, config=None, rng=None):
         config: 退化配置（可选）
         rng: numpy.random.RandomState（可选）
     """
-    if config is None:
-        config = get_config()
-    if rng is None:
-        rng = np.random
-
-    params = config.degradation.get_params("defocus_blur")
+    config, rng, params = _stage_params("defocus_blur", config, rng)
     kernel_range = params.get("kernel_range", [0, 4])
 
     k = rng.randint(kernel_range[0], kernel_range[1] + 1)
@@ -92,12 +96,7 @@ def apply_sensor_noise(img, config=None, rng=None):
         config: 退化配置（可选）
         rng: numpy.random.RandomState（可选）
     """
-    if config is None:
-        config = get_config()
-    if rng is None:
-        rng = np.random
-
-    params = config.degradation.get_params("sensor_noise")
+    config, rng, params = _stage_params("sensor_noise", config, rng)
     sigma_range = params.get("sigma_range", [0, 8])
 
     sigma = rng.uniform(*sigma_range)
@@ -117,12 +116,7 @@ def apply_brightness_jitter(img, config=None, rng=None):
         config: 退化配置（可选）
         rng: numpy.random.RandomState（可选）
     """
-    if config is None:
-        config = get_config()
-    if rng is None:
-        rng = np.random
-
-    params = config.degradation.get_params("brightness_jitter")
+    config, rng, params = _stage_params("brightness_jitter", config, rng)
     delta_range = params.get("delta_range", [-20, 20])
     contrast_range = params.get("contrast_range", [0.9, 1.1])
 
@@ -141,12 +135,7 @@ def apply_jpeg_compression(img, config=None, rng=None):
         config: 退化配置（可选）
         rng: numpy.random.RandomState（可选）
     """
-    if config is None:
-        config = get_config()
-    if rng is None:
-        rng = np.random
-
-    params = config.degradation.get_params("jpeg_compression")
+    config, rng, params = _stage_params("jpeg_compression", config, rng)
     quality_range = params.get("quality_range", [60, 95])
 
     q = rng.randint(quality_range[0], quality_range[1] + 1)

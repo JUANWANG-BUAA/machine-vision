@@ -28,16 +28,13 @@
 
     "algorithms": {
         "pixel_ratio": {
-            "enabled": true,
-            "gt_type": "depth"
+            "enabled": true
         },
         "pixel_ratio_corrected": {
-            "enabled": true,
-            "gt_type": "depth"
+            "enabled": true
         },
         "pnp": {
             "enabled": true,
-            "gt_type": "eucl",
             "flags": "ITERATIVE"
         }
     },
@@ -122,8 +119,6 @@
 
     "pipeline": {
         "input_dir": "data/dataset",
-        "output_dir": "data/results",
-        "debug_dir": "data/debug",
-        "verbose": true
+        "output_dir": "data/results"
     }
 }

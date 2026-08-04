@@ -13,10 +13,24 @@
 import json
 import os
 import numpy as np
-import cv2
+
+from vision.detector import TAG_FAMILIES, resolve_family
 
 # 默认配置文件路径
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "pipeline_config.json")
+
+
+def _normalize_family_name(name):
+    """Accept both vision short names ('tag36h11') and DICT_* constant names."""
+    if not isinstance(name, str):
+        return name
+    key = name.upper()
+    if key.startswith("DICT_"):
+        key = key[len("DICT_"):]
+        if key.startswith("APRILTAG_"):
+            key = "TAG" + key[len("APRILTAG_"):]
+        return key.lower()
+    return name
 
 # 全局配置缓存
 _config_cache = None
@@ -52,30 +66,8 @@ class CameraConfig:
 class TagConfig:
     """标签配置"""
 
-    # 支持的标签族
-    TAG_FAMILIES = {
-        "DICT_APRILTAG_16h5": cv2.aruco.DICT_APRILTAG_16h5,
-        "DICT_APRILTAG_25h9": cv2.aruco.DICT_APRILTAG_25h9,
-        "DICT_APRILTAG_36h10": cv2.aruco.DICT_APRILTAG_36h10,
-        "DICT_APRILTAG_36h11": cv2.aruco.DICT_APRILTAG_36h11,
-        "DICT_ARUCO_ORIGINAL": cv2.aruco.DICT_ARUCO_ORIGINAL,
-        "DICT_4X4_50": cv2.aruco.DICT_4X4_50,
-        "DICT_4X4_100": cv2.aruco.DICT_4X4_100,
-        "DICT_4X4_250": cv2.aruco.DICT_4X4_250,
-        "DICT_4X4_1000": cv2.aruco.DICT_4X4_1000,
-        "DICT_5X5_50": cv2.aruco.DICT_5X5_50,
-        "DICT_5X5_100": cv2.aruco.DICT_5X5_100,
-        "DICT_5X5_250": cv2.aruco.DICT_5X5_250,
-        "DICT_5X5_1000": cv2.aruco.DICT_5X5_1000,
-        "DICT_6X6_50": cv2.aruco.DICT_6X6_50,
-        "DICT_6X6_100": cv2.aruco.DICT_6X6_100,
-        "DICT_6X6_250": cv2.aruco.DICT_6X6_250,
-        "DICT_6X6_1000": cv2.aruco.DICT_6X6_1000,
-        "DICT_7X7_50": cv2.aruco.DICT_7X7_50,
-        "DICT_7X7_100": cv2.aruco.DICT_7X7_100,
-        "DICT_7X7_250": cv2.aruco.DICT_7X7_250,
-        "DICT_7X7_1000": cv2.aruco.DICT_7X7_1000,
-    }
+    # 支持的标签族（引用 vision.detector 的统一定义，键为小写短名如 "tag36h11"）
+    TAG_FAMILIES = TAG_FAMILIES
 
     def __init__(self, size=0.1, family="DICT_APRILTAG_36h11", tag_id=0):
         self.size = float(size)
@@ -85,10 +77,7 @@ class TagConfig:
     @property
     def family(self):
         """标签族的OpenCV常量"""
-        if self.family_name not in self.TAG_FAMILIES:
-            raise ValueError(f"不支持的标签族: {self.family_name}. "
-                           f"支持: {list(self.TAG_FAMILIES.keys())}")
-        return self.TAG_FAMILIES[self.family_name]
+        return resolve_family(_normalize_family_name(self.family_name))
 
 
 class DetectionConfig:
@@ -108,22 +97,14 @@ class AlgorithmConfig:
 
     def __init__(self, algorithms=None):
         self.algorithms = algorithms or {
-            "pixel_ratio": {"enabled": True, "gt_type": "depth"},
-            "pnp": {"enabled": True, "gt_type": "eucl", "flags": "ITERATIVE"}
+            "pixel_ratio": {"enabled": True},
+            "pnp": {"enabled": True, "flags": "ITERATIVE"}
         }
 
     def get_enabled(self):
         """获取启用的算法列表"""
         return [name for name, cfg in self.algorithms.items()
                 if cfg.get("enabled", True)]
-
-    def get_gt_type(self, name):
-        """获取算法的GT类型"""
-        return self.algorithms.get(name, {}).get("gt_type", "eucl")
-
-    def get_params(self, name):
-        """获取算法参数"""
-        return self.algorithms.get(name, {}).get("params", {})
 
 
 class DegradationConfig:
@@ -195,12 +176,9 @@ class DatasetConfig:
 class PipelineConfig:
     """管线配置"""
 
-    def __init__(self, input_dir="data/dataset", output_dir="data/results",
-                 debug_dir="data/debug", verbose=True):
+    def __init__(self, input_dir="data/dataset", output_dir="data/results"):
         self.input_dir = input_dir
         self.output_dir = output_dir
-        self.debug_dir = debug_dir
-        self.verbose = bool(verbose)
 
 
 class Config:
@@ -270,6 +248,13 @@ class Config:
         with open(path, "w", encoding="utf-8") as f:
             json.dump(self._raw, f, indent=2, ensure_ascii=False)
 
+    def override(self, section, key, value):
+        """Set a single config value, creating the section if missing.
+
+        Public replacement for direct ``config._raw[section][key]`` writes.
+        """
+        self._raw.setdefault(section, {})[key] = value
+
 
 # ── 便捷函数 ──────────────────────────────────────────────
 
@@ -279,37 +264,3 @@ def get_config(config_path=None):
     if _config_cache is None or config_path is not None:
         _config_cache = Config(config_path)
     return _config_cache
-
-
-def reload_config(config_path):
-    """重新加载配置"""
-    global _config_cache
-    _config_cache = Config(config_path)
-    return _config_cache
-
-
-# ── 向后兼容的直接导出 ────────────────────────────────────
-
-def _get_legacy_config():
-    """获取旧格式的配置（向后兼容）"""
-    cfg = get_config()
-    cam = cfg.camera
-    tag = cfg.tag
-
-    class LegacyConfig:
-        K = cam.K
-        IMAGE_W = cam.image_width
-        IMAGE_H = cam.image_height
-        TAG_SIZE = tag.size
-        TAG_FAMILY = tag.family
-
-    return LegacyConfig()
-
-
-# 默认实例（向后兼容）
-_legacy = _get_legacy_config()
-K = _legacy.K
-IMAGE_W = _legacy.IMAGE_W
-IMAGE_H = _legacy.IMAGE_H
-TAG_SIZE = _legacy.TAG_SIZE
-TAG_FAMILY = _legacy.TAG_FAMILY

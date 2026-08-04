@@ -27,85 +27,72 @@ def _save(img, annot, name, out_dir):
     return name
 
 
-# ── 扫描生成函数 ───────────────────────────────────────
+def _emit_sample(name, pose, tag_img, out_dir, config):
+    """Run simulate -> degrade -> save for one 6DOF pose.
 
-def gen_face_approach(tag_img, out_dir, config, z_range=(0.2, 1.5),
-                      z_step=0.1):
+    Args:
+        name: sample name (without extension)
+        pose: (x, y, z, yaw, pitch, roll)
+        tag_img: pre-generated tag image
+        out_dir: output directory
+        config: Config object
+
+    Returns:
+        sample name, or None if the pose is invalid.
+    """
+    img, annot = simulate(*pose,
+                          tag_size=config.tag.size, tag_img=tag_img,
+                          K=config.camera.K,
+                          image_size=config.camera.image_size,
+                          config=config)
+    if img is None:
+        return None
+    img = degrade(img, config.camera.K, config)
+    return _save(img, annot, name, out_dir)
+
+
+# ── 扫描位姿迭代器 ─────────────────────────────────────
+
+# Pose tuple axis order: (x, y, z, yaw, pitch, roll)
+_POSE_AXES = ("x", "y", "z", "yaw", "pitch", "roll")
+
+
+def _iter_axis_sweep(axis, value_range, step, name_fmt, **fixed):
+    """Yield (name, pose) for a single-axis linear sweep.
+
+    ``name_fmt`` is a str.format template; available fields: ``v`` (the
+    swept value) plus every axis name (x/y/z/yaw/pitch/roll).
+    """
+    pose = {ax: float(fixed.get(ax, 0.0)) for ax in _POSE_AXES}
+    for v in np.arange(value_range[0], value_range[1] + 1e-6, step):
+        pose[axis] = v
+        yield name_fmt.format(v=v, **pose), tuple(pose[ax] for ax in _POSE_AXES)
+
+
+def _iter_face_approach(z_range=(0.2, 1.5), z_step=0.1):
     """正面接近扫描"""
-    tag_size = config.tag.size
-    K = config.camera.K
-    samples = []
-
-    for z in np.arange(z_range[0], z_range[1] + 1e-6, z_step):
-        img, annot = simulate(0, 0, z, 0, 0, 0,
-                              tag_size=tag_size, tag_img=tag_img,
-                              K=K, image_size=config.camera.image_size)
-        if img is not None:
-            img = degrade(img, K, config)
-            samples.append(_save(img, annot, f"face_z{z:.2f}", out_dir))
-    return samples
+    return _iter_axis_sweep("z", z_range, z_step, "face_z{v:.2f}")
 
 
-def gen_horizontal_sweep(tag_img, out_dir, config, x_range=(-1.0, 1.0),
-                         x_step=0.1, z=0.6):
+def _iter_horizontal(x_range=(-1.0, 1.0), x_step=0.1, z=0.6):
     """水平偏移扫描"""
-    tag_size = config.tag.size
-    K = config.camera.K
-    samples = []
-
-    for x in np.arange(x_range[0], x_range[1] + 1e-6, x_step):
-        img, annot = simulate(x, 0, z, 0, 0, 0,
-                              tag_size=tag_size, tag_img=tag_img,
-                              K=K, image_size=config.camera.image_size)
-        if img is not None:
-            img = degrade(img, K, config)
-            samples.append(_save(img, annot,
-                                 f"sweep_x{x:.2f}_z{z:.1f}", out_dir))
-    return samples
+    return _iter_axis_sweep("x", x_range, x_step, "sweep_x{v:.2f}_z{z:.1f}", z=z)
 
 
-def gen_yaw_sweep(tag_img, out_dir, config, yaw_range=(-60, 60),
-                  yaw_step=5, z=0.6):
+def _iter_yaw(yaw_range=(-60, 60), yaw_step=5, z=0.6):
     """偏航角扫描"""
-    tag_size = config.tag.size
-    K = config.camera.K
-    samples = []
-
-    for yaw in np.arange(yaw_range[0], yaw_range[1] + 1e-6, yaw_step):
-        img, annot = simulate(0, 0, z, yaw, 0, 0,
-                              tag_size=tag_size, tag_img=tag_img,
-                              K=K, image_size=config.camera.image_size)
-        if img is not None:
-            img = degrade(img, K, config)
-            samples.append(_save(img, annot, f"yaw{yaw:.0f}_z{z:.1f}", out_dir))
-    return samples
+    return _iter_axis_sweep("yaw", yaw_range, yaw_step, "yaw{v:.0f}_z{z:.1f}", z=z)
 
 
-def gen_pitch_sweep(tag_img, out_dir, config, pitch_range=(-40, 40),
-                    pitch_step=5, z=0.6):
+def _iter_pitch(pitch_range=(-40, 40), pitch_step=5, z=0.6):
     """俯仰角扫描"""
-    tag_size = config.tag.size
-    K = config.camera.K
-    samples = []
-
-    for pitch in np.arange(pitch_range[0], pitch_range[1] + 1e-6, pitch_step):
-        img, annot = simulate(0, 0, z, 0, pitch, 0,
-                              tag_size=tag_size, tag_img=tag_img,
-                              K=K, image_size=config.camera.image_size)
-        if img is not None:
-            img = degrade(img, K, config)
-            samples.append(_save(img, annot,
-                                 f"pitch{pitch:.0f}_z{z:.1f}", out_dir))
-    return samples
+    return _iter_axis_sweep("pitch", pitch_range, pitch_step,
+                            "pitch{v:.0f}_z{z:.1f}", z=z)
 
 
-def gen_random(tag_img, out_dir, config, n=200, seed=42,
-               x=None, y=None, z=None,
-               yaw=None, pitch=None, roll=None):
+def _iter_random(n=200, seed=42, x=None, y=None, z=None,
+                 yaw=None, pitch=None, roll=None):
     """随机6DOF采样"""
-    tag_size = config.tag.size
-    K = config.camera.K
-
     x = [-0.5, 0.5] if x is None else x
     y = [-0.3, 0.3] if y is None else y
     z = [0.3, 1.5] if z is None else z
@@ -114,34 +101,35 @@ def gen_random(tag_img, out_dir, config, n=200, seed=42,
     roll = [-10, 10] if roll is None else roll
 
     np.random.seed(seed)
-    samples = []
-
     for i in range(n):
-        xi = np.random.uniform(*x)
-        yi = np.random.uniform(*y)
-        zi = np.random.uniform(*z)
-        yaw_i = np.random.uniform(*yaw)
-        pitch_i = np.random.uniform(*pitch)
-        roll_i = np.random.uniform(*roll)
-
-        img, annot = simulate(xi, yi, zi, yaw_i, pitch_i, roll_i,
-                              tag_size=tag_size, tag_img=tag_img,
-                              K=K, image_size=config.camera.image_size)
-        if img is not None:
-            img = degrade(img, K, config)
-            samples.append(_save(img, annot, f"rand_{i:04d}", out_dir))
-    return samples
+        pose = (np.random.uniform(*x),
+                np.random.uniform(*y),
+                np.random.uniform(*z),
+                np.random.uniform(*yaw),
+                np.random.uniform(*pitch),
+                np.random.uniform(*roll))
+        yield f"rand_{i:04d}", pose
 
 
 # ── 扫描分发 ───────────────────────────────────────────
 
 SWEEP_DISPATCH = {
-    "face_approach": gen_face_approach,
-    "horizontal": gen_horizontal_sweep,
-    "yaw": gen_yaw_sweep,
-    "pitch": gen_pitch_sweep,
-    "random": gen_random,
+    "face_approach": _iter_face_approach,
+    "horizontal": _iter_horizontal,
+    "yaw": _iter_yaw,
+    "pitch": _iter_pitch,
+    "random": _iter_random,
 }
+
+
+def _run_sweep(tag_img, out_dir, config, sweep_iter):
+    """Emit every (name, pose) yielded by a sweep iterator."""
+    samples = []
+    for name, pose in sweep_iter:
+        saved = _emit_sample(name, pose, tag_img, out_dir, config)
+        if saved is not None:
+            samples.append(saved)
+    return samples
 
 
 def generate(config=None, config_path=None):
@@ -186,7 +174,7 @@ def generate(config=None, config_path=None):
         kwargs = {k: v for k, v in sweep.items() if k != "type"}
 
         print(f"\n  Generating {stype}...")
-        samples = fn(tag_img, out_dir, config, **kwargs)
+        samples = _run_sweep(tag_img, out_dir, config, fn(**kwargs))
         print(f"    -> {len(samples)} samples")
         all_samples.extend(samples)
 
@@ -213,10 +201,10 @@ if __name__ == "__main__":
 
     # 命令行参数覆盖
     if args.no_degrade:
-        config._raw["degradation"]["enabled"] = False
+        config.override("degradation", "enabled", False)
     if args.output_dir:
-        config._raw["dataset"]["output_dir"] = args.output_dir
+        config.override("dataset", "output_dir", args.output_dir)
     if args.seed is not None:
-        config._raw["simulator"]["random_seed"] = args.seed
+        config.override("simulator", "random_seed", args.seed)
 
     generate(config)

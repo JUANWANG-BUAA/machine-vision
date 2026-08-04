@@ -15,9 +15,11 @@ import os
 import argparse
 from experiment.config import get_config
 from vision.measure import METHODS
-from vision.detector import create_detector, detect_tag, preprocess_image
+from vision.detector import create_detector, detect
 from vision.geometry import dist_coeffs_array, tag_object_points
-from vision.pnp import compute_reprojection_error
+
+# Extensions tried when discovering/resolving sample image files.
+IMAGE_EXTENSIONS = (".png", ".jpg", ".jpeg", ".bmp", ".tiff")
 
 
 def refine_with_reprojection(corners, K, tag_size, dist_coeffs=None, config=None):
@@ -93,7 +95,13 @@ def process_image(image_path, config=None, verbose=False):
     if config.camera_profile:
         from calib.profile import CameraProfile
         from vision.camera import UndistortCache
-        profile = CameraProfile.load(config.camera_profile)
+        try:
+            profile = CameraProfile.load(config.camera_profile)
+        except (FileNotFoundError, ValueError) as e:
+            raise SystemExit(
+                f"Failed to load camera profile "
+                f"'{config.camera_profile}': {e}"
+            )
         h, w = img.shape[:2]
         undistorter = UndistortCache(alpha=1.0)
         img, K = undistorter.apply(img, profile.get_scaled_K(w, h), profile.dist_coeffs)
@@ -101,9 +109,11 @@ def process_image(image_path, config=None, verbose=False):
         K = config.camera.K
 
     tag_size = config.tag.size
-    detector = create_detector(config)
+    detector = create_detector(config.detection.type,
+                               family=config.tag.family)
 
-    corners, ids = detect_tag(img, detector=detector, config=config)
+    corners, ids, _ = detect(img, detector, name=config.detection.type,
+                             preprocess=config.detection.preprocess)
     if ids is None or len(ids) == 0:
         if verbose:
             print("    [FAIL] No AprilTag detected")
@@ -129,11 +139,17 @@ def process_image(image_path, config=None, verbose=False):
 
     # 遍历所有已注册算法
     enabled_methods = config.algorithms.get_enabled()
+    algo_cfgs = config.algorithms.algorithms
     for method_name in enabled_methods:
         if method_name not in METHODS:
             continue
         method_info = METHODS[method_name]
-        mr = method_info["fn"](corners, K, tag_size, dist_coeffs=dist_coeffs)
+        kwargs = {"dist_coeffs": dist_coeffs}
+        # PnP flags 等算法参数从配置显式传入
+        flags = algo_cfgs.get(method_name, {}).get("flags")
+        if flags is not None:
+            kwargs["flags"] = flags
+        mr = method_info["fn"](corners, K, tag_size, **kwargs)
         result[f"distance_{method_name}"] = mr["distance_m"]
         if mr.get("rvec") is not None:
             result[f"rvec_{method_name}"] = mr["rvec"]
@@ -158,6 +174,16 @@ def process_image(image_path, config=None, verbose=False):
     return result
 
 
+def _discover_samples(dataset_dir):
+    """Discover sample names (basename without extension) in a directory."""
+    samples = set()
+    for filename in os.listdir(dataset_dir):
+        base, ext = os.path.splitext(filename)
+        if ext.lower() in IMAGE_EXTENSIONS:
+            samples.add(base)
+    return sorted(samples)
+
+
 def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
     """处理整个数据集
 
@@ -180,13 +206,7 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
     # 真实相机模式：扫描图片文件；仿真模式：从 sample_list.json 读取
     is_real = bool(config.camera_profile)
     if is_real:
-        import glob
-        extensions = ("*.png", "*.jpg", "*.jpeg", "*.bmp", "*.tiff")
-        samples_set = set()
-        for ext in extensions:
-            for path in glob.glob(os.path.join(dataset_dir, ext)):
-                samples_set.add(os.path.splitext(os.path.basename(path))[0])
-        samples = sorted(samples_set)
+        samples = _discover_samples(dataset_dir)
         mode_label = "REAL CAMERA"
     else:
         with open(os.path.join(dataset_dir, "sample_list.json"), "r") as f:
@@ -212,14 +232,14 @@ def process_dataset(dataset_dir=None, out_path=None, config=None, verbose=True):
     results = {}
     skipped = []
     for idx, name in enumerate(samples):
-        # 尝试常见扩展名
-        img_path = os.path.join(dataset_dir, name + ".png")
-        if not os.path.exists(img_path):
-            for ext in (".jpg", ".jpeg", ".bmp", ".tiff"):
-                img_path = os.path.join(dataset_dir, name + ext)
-                if os.path.exists(img_path):
-                    break
-        if not os.path.exists(img_path):
+        # 按已知扩展名解析图像路径
+        img_path = None
+        for ext in IMAGE_EXTENSIONS:
+            candidate = os.path.join(dataset_dir, name + ext)
+            if os.path.exists(candidate):
+                img_path = candidate
+                break
+        if img_path is None:
             skipped.append(name)
             continue
         if verbose:
@@ -270,9 +290,9 @@ if __name__ == "__main__":
 
     # 命令行参数覆盖
     if args.preprocess is not None:
-        config._raw["detection"]["preprocess"] = args.preprocess
+        config.override("detection", "preprocess", args.preprocess)
     if args.refine is not None:
-        config._raw["detection"]["refine_corners"] = args.refine
+        config.override("detection", "refine_corners", args.refine)
 
     # single image demo（仅 --demo 时运行）
     if args.demo:
