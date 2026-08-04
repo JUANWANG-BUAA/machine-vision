@@ -38,7 +38,7 @@ def solve_pose(corners, K, tag_size_m: float, pose_config,
             rvec=None,
             reprojection_error_px=None,
             pnp_flag=pnp_flag,
-            error=res.get("error", "solvePnP failed"),
+            error=res.get("error") or "solvePnP failed",
         )
 
     if smoother and res.get("quat") is not None:

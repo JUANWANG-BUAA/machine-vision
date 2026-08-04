@@ -19,7 +19,7 @@ from .config import (
     load_config,
 )
 from .drawing import draw_result
-from .estimator import AprilTagEstimator, estimate_frame
+from .estimator import AprilTagEstimator
 from .schemas import FrameResult, PoseResult, TagResult
 
 __all__ = [
@@ -35,6 +35,5 @@ __all__ = [
     "TagResult",
     "VisionConfig",
     "draw_result",
-    "estimate_frame",
     "load_config",
 ]

@@ -7,7 +7,9 @@
 ```python
 from release import AprilTagEstimator, load_config
 
-config = load_config("release/default_config.json")
+config = load_config()  # 默认加载 release/default_config.json
+# 也可以传自定义路径，并用 overrides 深合并覆盖部分字段：
+# config = load_config("my_config.json", overrides={"tag": {"size_m": 0.05}})
 estimator = AprilTagEstimator(config)
 
 result = estimator.process_frame(frame_bgr)
@@ -26,9 +28,11 @@ python -m release.cli --image data/real_distance/d050_001.jpg --compact
 python -m release.cli --image data/real_distance/d050_001.jpg --debug-image /tmp/tag_debug.jpg
 ```
 
+CLI 退出码约定：`0`=成功检测到 tag；`1`=未检测到 tag；`2`=输入错误（读图失败、`--roi` 格式错误等）。
+
 ## 配置要求
 
-`default_config.json` 使用项目内的示例相机参数。实际部署时应替换以下字段：
+`default_config.json` 内嵌的相机内参是 demo 快照（取自 `camera_profiles/cam_1920x1080.json` 的 1920x1080 标定结果），仅用于跑通示例和测试。实际部署时必须替换为自己的标定，涉及以下字段：
 
 | 字段 | 说明 |
 | --- | --- |
@@ -61,8 +65,9 @@ python -m release.cli --image data/real_distance/d050_001.jpg --debug-image /tmp
 result.detected
 result.error
 result.tags
+result.camera                     # K, dist_coeffs_used_for_pose, scale_x/scale_y 等
 result.metadata["timing_ms"]
-result.metadata["roi_source"]      # full, dynamic, config, external
+result.metadata["roi_source"]     # full / argument / full_scan / dynamic / config
 result.metadata["roi"]
 result.metadata["dynamic_roi"]
 
@@ -80,6 +85,8 @@ pose.distance_m                   # 欧几里得距离
 pose.depth_m                      # tvec[2]，前向距离
 pose.distance_corrected_m
 pose.depth_corrected_m
+pose.effective_distance_m         # 校正后距离（未启用校正时回退 distance_m）
+pose.effective_depth_m            # 校正后深度（未启用校正时回退 depth_m）
 pose.tvec                         # [tx, ty, tz]
 pose.rvec
 pose.reprojection_error_px
@@ -153,5 +160,15 @@ corrected = (raw - intercept_m) / slope
 ```python
 from release import draw_result
 
-debug_frame = draw_result(frame_bgr, result)
+debug_frame = draw_result(frame_bgr, result)                      # 默认返回新图 + 信息面板
+debug_frame = draw_result(frame_bgr, result, show_axes=True)      # 叠加 tag 坐标轴
+debug_frame = draw_result(frame_bgr, result, show_corners=True)   # 标注角点
 ```
+
+`draw_result(frame, result, copy=True, show_axes=False, show_panel=True, show_corners=False)`：
+
+- `copy=True` 返回新图；`False` 在原图上原地绘制。
+- `show_panel=True` 在左上角绘制半透明信息面板，每个 tag 一行：ID、距离、深度、重投影误差。
+- `show_axes=True` 用 `camera.K` 和 rvec/tvec 绘制 tag 坐标轴（`cv2.drawFrameAxes`，X 红 / Y 绿 / Z 蓝）。
+- `show_corners=True` 按 TL/TR/BR/BL 语义名标注四个角点（与 `tag.corners` 顺序一致）。
+- 所有线宽和字号随图像分辨率自适应缩放（1080p 为基准 1.0）。

@@ -1,43 +1,33 @@
-"""release 包内部的 AprilTag 检测工具。"""
+"""release 包内部的 AprilTag 检测薄适配层。
+
+所有检测原语都在 vision.detector 中实现；这里只负责把 VisionConfig
+翻译成 vision.detector 的显式参数。
+"""
 
 from __future__ import annotations
 
 from typing import Tuple
 
-import cv2
+from vision.detector import create_aruco_detector
+from vision.detector import detect_tags as _vision_detect_tags
+from vision.detector import preprocess_image  # re-export（向后兼容）
 
 from .config import VisionConfig
+
+__all__ = ["create_detector", "detect_tags", "preprocess_image"]
 
 
 def create_detector(config: VisionConfig):
     """根据配置创建 OpenCV ArUco/AprilTag 检测器。"""
-    dictionary = cv2.aruco.getPredefinedDictionary(config.tag.family_id)
-    params = cv2.aruco.DetectorParameters()
-    if config.detection.corner_refine and hasattr(cv2.aruco, "CORNER_REFINE_SUBPIX"):
-        # 亚像素角点精化通常能提升 PnP 稳定性，但也会让角点不再是整数。
-        params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
-        params.cornerRefinementWinSize = 5
-        params.cornerRefinementMaxIterations = 30
-        params.cornerRefinementMinAccuracy = 0.01
-    return cv2.aruco.ArucoDetector(dictionary, params)
-
-
-def preprocess_image(frame_bgr, method: str):
-    """检测前预处理。默认 none 更快，低质量画面可尝试 bilateral/gaussian/median。"""
-    if method == "none":
-        return frame_bgr
-    if method == "bilateral":
-        return cv2.bilateralFilter(frame_bgr, 9, 75, 75)
-    if method == "gaussian":
-        return cv2.GaussianBlur(frame_bgr, (5, 5), 0)
-    if method == "median":
-        return cv2.medianBlur(frame_bgr, 5)
-    return frame_bgr
+    return create_aruco_detector(
+        config.tag.family_id,
+        corner_refine=config.detection.corner_refine,
+    )
 
 
 def detect_tags(frame_bgr, detector, config: VisionConfig) -> Tuple[list, object]:
     """检测一帧图像中的标签，返回 OpenCV 原始 corners 和 ids。"""
-    filtered = preprocess_image(frame_bgr, config.detection.preprocess)
-    gray = cv2.cvtColor(filtered, cv2.COLOR_BGR2GRAY)
-    corners, ids, _ = detector.detectMarkers(gray)
+    corners, ids, _ = _vision_detect_tags(
+        frame_bgr, detector, preprocess=config.detection.preprocess
+    )
     return corners, ids

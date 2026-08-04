@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import unittest
 from pathlib import Path
 
 from release import AprilTagEstimator
-from release.config import VisionConfig
-from runner.common import merge_dict
-from runner.roi_debug import make_marker_frame
+from release.config import load_config
+from sim.markers import make_marker_frame
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,9 +15,7 @@ CONFIG_PATH = ROOT / "release" / "default_config.json"
 
 
 def load_test_config(overrides=None):
-    with CONFIG_PATH.open(encoding="utf-8") as f:
-        raw = json.load(f)
-    return VisionConfig.from_dict(merge_dict(raw, overrides or {}))
+    return load_config(str(CONFIG_PATH), overrides)
 
 
 class ReleaseEstimatorTest(unittest.TestCase):

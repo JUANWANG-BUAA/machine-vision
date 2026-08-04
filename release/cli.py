@@ -2,6 +2,9 @@
 
 真实集成建议直接使用 AprilTagEstimator.process_frame(frame_bgr)，CLI 主要用于
 快速验证配置、图片和输出 JSON。
+
+退出码约定：0=成功检测到 tag；1=未检测到 tag；2=输入错误（读图失败、
+--roi 格式错误等）。
 """
 
 from __future__ import annotations
@@ -19,14 +22,20 @@ from .estimator import AprilTagEstimator
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description="AprilTag release SDK demo CLI.")
-    parser.add_argument("--image", required=True, help="Input image path.")
-    parser.add_argument("--config", default=None, help="Release config JSON path.")
-    parser.add_argument("--output", default=None, help="Optional output JSON path.")
+    parser = argparse.ArgumentParser(
+        description="AprilTag release SDK 演示命令行。")
+    parser.add_argument("--image", required=True, help="输入图片路径。")
+    parser.add_argument("--config", default=None,
+                        help="release 配置 JSON 路径，默认使用内置配置。")
+    parser.add_argument("--output", default=None,
+                        help="可选的输出 JSON 路径。")
     parser.add_argument("--roi", default=None, help="检测 ROI，格式 x,y,w,h。")
-    parser.add_argument("--debug-image", default=None, help="保存带检测结果标注的调试图。")
-    parser.add_argument("--json", action="store_true", help="Print full JSON result.")
-    parser.add_argument("--compact", action="store_true", help="Use compact JSON.")
+    parser.add_argument("--debug-image", default=None,
+                        help="保存带检测结果标注的调试图。")
+    parser.add_argument("--json", action="store_true",
+                        help="打印完整 JSON 结果。")
+    parser.add_argument("--compact", action="store_true",
+                        help="使用紧凑 JSON（无缩进）。")
     return parser
 
 
@@ -35,7 +44,7 @@ def _parse_roi(value):
         return None
     parts = [part.strip() for part in value.split(",")]
     if len(parts) != 4:
-        raise SystemExit("--roi 格式应为 x,y,w,h")
+        raise ValueError("--roi 格式应为 x,y,w,h")
     return tuple(int(float(part)) for part in parts)
 
 
@@ -48,10 +57,14 @@ def _print_summary(result):
     for idx, tag in enumerate(result.tags):
         pose = tag.pose
         if pose.ok:
+            distance = pose.effective_distance_m
+            depth = pose.effective_depth_m
+            dist_s = "NA" if distance is None else f"{distance:.4f}m"
+            depth_s = "NA" if depth is None else f"{depth:.4f}m"
             print(
                 f"tag[{idx}] id={tag.tag_id} "
-                f"distance={pose.distance_m:.4f}m "
-                f"depth={pose.depth_m:.4f}m "
+                f"distance={dist_s} "
+                f"depth={depth_s} "
                 f"tvec={pose.tvec} "
                 f"reproj={pose.reprojection_error_px:.3f}px"
             )
@@ -63,12 +76,18 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     frame = cv2.imread(args.image)
     if frame is None:
-        print(f"[ERROR] cannot read image: {args.image}", file=sys.stderr)
+        print(f"[ERROR] 无法读取图片: {args.image}", file=sys.stderr)
+        return 2
+
+    try:
+        roi = _parse_roi(args.roi)
+    except ValueError as exc:
+        print(f"[ERROR] {exc}", file=sys.stderr)
         return 2
 
     config = load_config(args.config)
     estimator = AprilTagEstimator(config)
-    result = estimator.process_frame(frame, roi=_parse_roi(args.roi))
+    result = estimator.process_frame(frame, roi=roi)
     data = result.to_dict()
 
     if args.output:
@@ -87,7 +106,7 @@ def main(argv=None):
     else:
         _print_summary(result)
 
-    return 0 if result.detected else 2
+    return 0 if result.detected else 1
 
 
 if __name__ == "__main__":

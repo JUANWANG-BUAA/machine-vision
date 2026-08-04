@@ -8,41 +8,43 @@ from __future__ import annotations
 
 import json
 import os
+import warnings
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
 import cv2
 import numpy as np
 
+from vision.detector import TAG_FAMILIES as _VISION_TAG_FAMILIES
+
 
 DEFAULT_CONFIG_PATH = os.path.join(os.path.dirname(__file__), "default_config.json")
 
+CONFIG_SCHEMA_VERSION = "apriltag.release.config.v1"
 
-# OpenCV ArUco/AprilTag 字典名到常量的映射。
-# 配置文件里写字符串，代码里统一转换成 OpenCV 需要的整数常量。
-TAG_FAMILIES = {
-    "DICT_APRILTAG_16h5": cv2.aruco.DICT_APRILTAG_16h5,
-    "DICT_APRILTAG_25h9": cv2.aruco.DICT_APRILTAG_25h9,
-    "DICT_APRILTAG_36h10": cv2.aruco.DICT_APRILTAG_36h10,
-    "DICT_APRILTAG_36h11": cv2.aruco.DICT_APRILTAG_36h11,
-    "DICT_ARUCO_ORIGINAL": cv2.aruco.DICT_ARUCO_ORIGINAL,
-    "DICT_4X4_50": cv2.aruco.DICT_4X4_50,
-    "DICT_4X4_100": cv2.aruco.DICT_4X4_100,
-    "DICT_4X4_250": cv2.aruco.DICT_4X4_250,
-    "DICT_4X4_1000": cv2.aruco.DICT_4X4_1000,
-    "DICT_5X5_50": cv2.aruco.DICT_5X5_50,
-    "DICT_5X5_100": cv2.aruco.DICT_5X5_100,
-    "DICT_5X5_250": cv2.aruco.DICT_5X5_250,
-    "DICT_5X5_1000": cv2.aruco.DICT_5X5_1000,
-    "DICT_6X6_50": cv2.aruco.DICT_6X6_50,
-    "DICT_6X6_100": cv2.aruco.DICT_6X6_100,
-    "DICT_6X6_250": cv2.aruco.DICT_6X6_250,
-    "DICT_6X6_1000": cv2.aruco.DICT_6X6_1000,
-    "DICT_7X7_50": cv2.aruco.DICT_7X7_50,
-    "DICT_7X7_100": cv2.aruco.DICT_7X7_100,
-    "DICT_7X7_250": cv2.aruco.DICT_7X7_250,
-    "DICT_7X7_1000": cv2.aruco.DICT_7X7_1000,
-}
+
+# Tag family 名到 OpenCV 常量的映射：以 vision.detector.TAG_FAMILIES（短名，
+# 如 "tag36h11"）为准，再补充配置文件历史上使用的 "DICT_*" 原名。
+TAG_FAMILIES = dict(_VISION_TAG_FAMILIES)
+for _name in dir(cv2.aruco):
+    if not _name.startswith("DICT_"):
+        continue
+    _const = getattr(cv2.aruco, _name)
+    if isinstance(_const, int):
+        TAG_FAMILIES.setdefault(_name, _const)
+del _name, _const
+
+
+def merge_dict(base: Dict[str, Any], updates: Dict[str, Any]) -> Dict[str, Any]:
+    """深合并两个 dict，返回新 dict（不修改入参）。updates 优先。"""
+    result = deepcopy(base)
+    for key, value in updates.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = merge_dict(result[key], value)
+        else:
+            result[key] = value
+    return result
 
 
 @dataclass(frozen=True)
@@ -108,12 +110,15 @@ class TagConfig:
     @property
     def family_id(self) -> int:
         """返回 OpenCV 需要的 tag family 常量。"""
-        if self.family not in TAG_FAMILIES:
-            raise ValueError(
-                f"Unsupported tag family: {self.family}. "
-                f"Available: {sorted(TAG_FAMILIES)}"
-            )
-        return TAG_FAMILIES[self.family]
+        if self.family in TAG_FAMILIES:
+            return TAG_FAMILIES[self.family]
+        key = self.family.lower()
+        if key in TAG_FAMILIES:
+            return TAG_FAMILIES[key]
+        raise ValueError(
+            f"Unsupported tag family: {self.family}. "
+            f"Available: {sorted(TAG_FAMILIES)}"
+        )
 
 
 @dataclass(frozen=True)
@@ -247,12 +252,24 @@ class VisionConfig:
         )
 
 
-def load_config(path: Optional[str] = None) -> VisionConfig:
+def load_config(path: Optional[str] = None,
+                overrides: Optional[Dict[str, Any]] = None) -> VisionConfig:
     """加载 release 配置。
 
     Args:
         path: 配置文件路径。为空时加载 release/default_config.json。
+        overrides: 可选的覆盖字典，在 from_dict 之前深合并到文件内容上。
     """
     config_path = path or DEFAULT_CONFIG_PATH
     with open(config_path, "r", encoding="utf-8") as f:
-        return VisionConfig.from_dict(json.load(f))
+        raw = json.load(f)
+    if overrides:
+        raw = merge_dict(raw, overrides)
+    schema_version = raw.get("schema_version")
+    if schema_version is not None and schema_version != CONFIG_SCHEMA_VERSION:
+        warnings.warn(
+            f"Config schema_version {schema_version!r} does not match "
+            f"expected {CONFIG_SCHEMA_VERSION!r} ({config_path})",
+            stacklevel=2,
+        )
+    return VisionConfig.from_dict(raw)

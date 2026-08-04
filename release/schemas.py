@@ -7,7 +7,9 @@ FrameResult/TagResult/PoseResult 是外部系统应该依赖的数据结构。
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+import numpy as np
 
 
 SCHEMA_VERSION = "apriltag.release.result.v1"
@@ -49,6 +51,24 @@ class PoseResult:
     jump_trans_m: Optional[float] = None
     error: Optional[str] = None
 
+    @property
+    def effective_distance_m(self) -> Optional[float]:
+        """Distance after optional correction, else the raw distance.
+
+        Uses explicit ``is not None`` checks so a corrected value of 0.0
+        is not mistaken for "missing".
+        """
+        if self.distance_corrected_m is not None:
+            return self.distance_corrected_m
+        return self.distance_m
+
+    @property
+    def effective_depth_m(self) -> Optional[float]:
+        """Depth after optional correction, else the raw depth."""
+        if self.depth_corrected_m is not None:
+            return self.depth_corrected_m
+        return self.depth_m
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "ok": self.ok,
@@ -73,12 +93,12 @@ class TagResult:
     """单个 AprilTag 的检测和位姿结果。"""
 
     tag_id: int
-    corners: Any
-    center_px: Any
-    bbox: Any
+    corners: np.ndarray  # (4, 2) float64，TL/TR/BR/BL 顺序，原图坐标
+    center_px: np.ndarray  # (2,) float64
+    bbox: Tuple[float, float, float, float]  # (x, y, w, h)
     area_px2: float
     avg_edge_px: float
-    roi: Optional[Any]
+    roi: Optional[Tuple[int, int, int, int]]  # 本帧检测使用的 ROI
     pose: PoseResult
 
     def to_dict(self) -> Dict[str, Any]:
@@ -96,7 +116,24 @@ class TagResult:
 
 @dataclass
 class FrameResult:
-    """单帧图像的完整检测结果。"""
+    """单帧图像的完整检测结果。
+
+    camera 键集合（三条返回路径一致）：
+        K, dist_coeffs_used_for_pose, undistorted,
+        reference_width, reference_height, scale_x, scale_y
+
+    metadata 键集合（三条返回路径一致）：
+        camera_name, tag_family, tag_size_m, target_ids, preprocess,
+        corner_refine, roi, roi_source,
+        selection {sort_by, max_tags},
+        distance_correction {enabled, slope, intercept_m, apply_to},
+        dynamic_roi {enabled, expand, miss_fallback, full_scan_interval,
+                     frame_index, miss_count, next_roi},
+        timing_ms {prepare, detect, pnp, total}
+
+    roi_source 取值：full / argument / full_scan / dynamic / config。
+    无效输入帧（invalid_frame）只返回最小 metadata：timing_ms {total}。
+    """
 
     detected: bool
     tags: List[TagResult]
