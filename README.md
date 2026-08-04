@@ -4,12 +4,14 @@ AprilTag 单目检测、距离测量与 6DOF 位姿估计工程。项目包含�
 
 ## 快速开始
 
+要求 Python 3.9+，依赖见 `requirements.txt`（opencv-python、numpy、matplotlib）。
+
 ```bash
 pip install -r requirements.txt
 conda run -n cv python run.py
 ```
 
-`run.py` 是项目主入口。常用任务、输入路径、输出路径和配置覆盖项都在文件顶部定义。默认输出目录为 `data/results/run/`。
+`run.py` 是项目主入口，顶部只保留 `TASK` 和 `CONFIG_OVERRIDES` 两个变量；输入路径、输出目录、摄像头参数等其余选项通过 `runner.RunSettings` 的关键字参数调整。默认输出目录为 `data/results/run/`。
 
 ## 工作流任务
 
@@ -37,12 +39,10 @@ conda run -n cv python run.py
 
 ## 常用配置
 
-示例：批量处理真实距离图像并生成统计结果。
+示例：批量处理真实距离图像并生成统计结果。`run.py` 中只定义 `TASK` 与 `CONFIG_OVERRIDES`，其余选项以 `RunSettings` 关键字参数覆盖：
 
 ```python
 TASK = "folder"
-IMAGE_PATTERNS = ["data/real_distance/*.jpg"]
-OUTPUT_DIR = "data/results/run"
 
 CONFIG_OVERRIDES = {
     "tag": {"target_ids": None},
@@ -53,6 +53,14 @@ CONFIG_OVERRIDES = {
     }},
     "pose": {"pnp_flag": "IPPE_SQUARE", "stable": True},
 }
+
+def main():
+    run(RunSettings(
+        task=TASK,
+        config_overrides=CONFIG_OVERRIDES,
+        # image_patterns=["data/real_distance/*.jpg"],
+        # output_dir="data/results/run",
+    ))
 ```
 
 批量评估会从文件名解析真实距离，例如 `d050_001.jpg` 表示 `0.50m`，`d1.20m_001.jpg` 表示 `1.20m`。
@@ -62,17 +70,19 @@ CONFIG_OVERRIDES = {
 | 路径 | 说明 |
 | --- | --- |
 | `run.py` | 主工作流入口。 |
+| `pyproject.toml` | 打包元数据（setuptools）。 |
 | `runner/` | 工作流封装：测量、统计、绘图、ROI 调试、性能测试、摄像头和合成实验调度。 |
-| `examples/` | 可直接运行的工作流示例。 |
+| `examples/` | 示例入口：`quickstart.py`（SDK 最小用法）和 `generate_demo_assets.py`（演示图生成）。 |
 | `tests/` | 基于 `unittest` 的 smoke 和集成测试。 |
-| `release/` | 对外集成 SDK：配置、检测、PnP、动态 ROI、多 tag 输出、schema 和绘制接口。 |
+| `release/` | 对外集成 SDK：配置、检测、PnP、动态 ROI（`roi.py` 的 `RoiTracker`）、多 tag 输出、schema 和绘制接口。 |
 | `vision/` | 共享视觉模块：相机、检测、几何、PnP、绘制和测距算法注册。 |
 | `experiment/` | 合成数据实验链路：配置、数据生成、检测、评估和 pipeline。 |
-| `sim/` | 合成渲染和成像退化。 |
-| `calib/` | 相机采集、标定、去畸变和 profile 文件处理。 |
+| `sim/` | 合成渲染、成像退化和 marker 图案生成（`markers.py`）。 |
+| `calib/` | 相机采集、棋盘格标定（`checkerboard.py`）、去畸变和 profile 文件处理。 |
 | `tools/` | 可选交互工具，例如标签平面距离测量。 |
 | `camera_profiles/` | 可复用相机标定 JSON。 |
-| `data/` | 本地数据和生成产物。 |
+| `data/` | 已入库的示例资产（`images/`、`print/`、`real_distance*/`）与本地生成产物。 |
+| `.github/` | GitHub Actions CI（compileall + unittest，Python 3.9/3.11/3.12）。 |
 
 ## Release SDK
 
@@ -106,11 +116,8 @@ if result.detected:
 ## 内部模块命令
 
 ```bash
-python examples/run_single_image.py
-python examples/run_folder_report.py
-python examples/run_roi_debug.py
+python examples/quickstart.py
 python examples/generate_demo_assets.py
-python -m vision.measure --image data/images/test_000.png
 python -m experiment.dataset --no-degrade
 python -m experiment.detect
 python -m experiment.evaluate
@@ -124,13 +131,13 @@ python -m release.cli --image data/real_distance/d050_001.jpg --compact
 conda run -n cv python run.py
 conda run -n cv python -m unittest discover -s tests
 conda run -n cv python -c "from runner import RunSettings, run; run(RunSettings(task='roi_debug', output_dir='data/results/run_roi_test'))"
-conda run -n cv python -m compileall run.py runner release vision experiment sim calib tools
+conda run -n cv python -m compileall run.py runner release vision experiment sim calib tools examples tests
 conda run -n cv python -m release.cli --image data/real_distance/d050_001.jpg --compact
 ```
 
 ## 数据管理
 
-生成数据、调试图、评估结果和本地采集素材不纳入版本控制。`.gitignore` 已覆盖：
+`data/images/`、`data/print/`、`data/real_distance/`、`data/real_distance_1280/` 是已入库的示例资产，测试与 demo 依赖它们，请勿删除。生成产物（标定图、合成数据集、调试图、评估结果等）不纳入版本控制，`.gitignore` 已覆盖：
 
 `data/calib*/`, `data/dataset/`, `data/debug/`, `data/results/`, `data/results*.json`, `data/real/`, `data/review/`, `data/verify/`, `data/undistort_compare*/`, `*.docx`。
 

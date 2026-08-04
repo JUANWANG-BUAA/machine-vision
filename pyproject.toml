@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "apriltag-vision"
+version = "0.1.0"
+description = "AprilTag monocular detection, distance measurement and 6DOF pose estimation"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+dependencies = [
+    "opencv-python>=4.8.0",
+    "numpy>=1.24.0",
+    "matplotlib>=3.7.0",
+]
+
+[tool.setuptools]
+packages = ["vision", "release", "runner", "experiment", "sim", "calib", "tools"]
