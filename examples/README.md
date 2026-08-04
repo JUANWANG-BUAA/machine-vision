@@ -1,12 +1,9 @@
 # Examples
 
-这些示例与根目录 `run.py` 使用同一套 `RunSettings`。运行前可直接编辑文件顶部的路径和选项。
+`quickstart.py` 演示 release SDK 的最小用法（加载配置 → 检测 → 绘制 → 打印）：
 
 ```bash
-python examples/run_single_image.py
-python examples/run_folder_report.py
-python examples/run_roi_debug.py
-python examples/run_benchmark.py
+python examples/quickstart.py
 ```
 
 输出默认写入 `data/results/examples/`，该目录受 `.gitignore` 保护。
