@@ -6,12 +6,17 @@ import math
 import statistics
 
 
-def summary_for_rows(rows):
-    detected = sum(1 for row in rows if row.get("detected"))
-    valid = [
+def valid_rows(rows):
+    """Rows with a detection, a ground-truth label, and a measured distance."""
+    return [
         row for row in rows
         if row.get("detected") and row.get("true_m") is not None and row.get("distance_m") is not None
     ]
+
+
+def summary_for_rows(rows):
+    detected = sum(1 for row in rows if row.get("detected"))
+    valid = valid_rows(rows)
     summary = {"images": len(rows), "detected": detected, "valid_labels": len(valid)}
     if valid:
         errors_mm = [(row["distance_m"] - row["true_m"]) * 1000.0 for row in valid]

@@ -3,19 +3,30 @@
 from __future__ import annotations
 
 import os
+import tempfile
+
+from .evaluate import valid_rows
 
 
-def save_distance_plot(path, rows, settings):
-    valid = [
-        row for row in rows
-        if row.get("detected") and row.get("true_m") is not None and row.get("distance_m") is not None
-    ]
-    if len(valid) < 2 or not settings.make_plot:
-        return
-    os.environ.setdefault("MPLCONFIGDIR", os.path.join(settings.output_dir, ".matplotlib"))
+def import_pyplot():
+    """Return matplotlib.pyplot in Agg mode with a writable MPLCONFIGDIR.
+
+    Centralizes the MPLCONFIGDIR workaround so no other module needs its
+    own copy.
+    """
+    os.environ.setdefault("MPLCONFIGDIR",
+                          os.path.join(tempfile.gettempdir(), "matplotlib"))
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
+    return plt
+
+
+def save_distance_plot(path, rows):
+    valid = valid_rows(rows)
+    if len(valid) < 2:
+        return
+    plt = import_pyplot()
 
     xs = [row["true_m"] for row in valid]
     ys = [row["distance_m"] for row in valid]

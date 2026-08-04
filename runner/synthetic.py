@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import subprocess
-import sys
+from experiment.pipeline import main as pipeline_main
 
 
 def run_synthetic(settings):
-    cmd = [sys.executable, "-m", "experiment.pipeline", "--steps", *settings.synthetic_steps]
+    argv = ["--steps", *settings.synthetic_steps]
     if settings.synthetic_config:
-        cmd.extend(["--config", settings.synthetic_config])
+        argv.extend(["--config", settings.synthetic_config])
     if settings.synthetic_no_degrade:
-        cmd.append("--no-degrade")
-    subprocess.run(cmd, check=True)
+        argv.append("--no-degrade")
+    returncode = pipeline_main(argv)
+    if returncode != 0:
+        raise SystemExit(returncode)

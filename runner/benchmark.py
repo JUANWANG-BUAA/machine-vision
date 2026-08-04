@@ -9,29 +9,61 @@ import time
 import cv2
 
 from release import AprilTagEstimator
+from release.config import load_config
 
-from .common import collect_images, load_release_config, percentile, write_json
+from .common import collect_images, percentile, write_json
+
+
+def time_frames(estimator, frames, roi=None, warmup=10):
+    """Time process_frame over an iterable of frames.
+
+    The first `warmup` frames pulled from `frames` are processed untimed;
+    every remaining frame is timed. Returns (times_ms, detected_count).
+    """
+    iterator = iter(frames)
+    for _ in range(warmup):
+        frame = next(iterator, None)
+        if frame is None:
+            break
+        estimator.process_frame(frame, roi=roi)
+
+    times = []
+    detected = 0
+    for frame in iterator:
+        start = time.perf_counter()
+        result = estimator.process_frame(frame, roi=roi)
+        times.append((time.perf_counter() - start) * 1000.0)
+        detected += int(result.detected)
+    return times, detected
+
+
+def _cycle_frames(paths, total):
+    """Yield up to `total` frames, reading lazily and caching for reuse."""
+    cache = []
+    for idx in range(total):
+        if idx < len(paths):
+            frame = cv2.imread(paths[idx])
+            if frame is None:
+                continue
+            cache.append(frame)
+            yield frame
+        elif cache:
+            yield cache[idx % len(cache)]
+        else:
+            return
 
 
 def run_benchmark(settings):
     images = collect_images(settings.image_patterns)
-    frames = [cv2.imread(path) for path in images]
-    frames = [frame for frame in frames if frame is not None]
-    if not frames:
+    if not images:
         raise SystemExit(f"no readable images: {settings.image_patterns}")
 
-    estimator = AprilTagEstimator(load_release_config(settings))
-    for frame in frames[:settings.benchmark_warmup]:
-        estimator.process_frame(frame, roi=settings.roi)
-
-    times = []
-    detected = 0
-    for idx in range(settings.benchmark_frames):
-        frame = frames[idx % len(frames)]
-        start = time.perf_counter()
-        result = estimator.process_frame(frame, roi=settings.roi)
-        times.append((time.perf_counter() - start) * 1000.0)
-        detected += int(result.detected)
+    estimator = AprilTagEstimator(load_config(settings.config_path, settings.config_overrides))
+    frames = _cycle_frames(images, settings.benchmark_warmup + settings.benchmark_frames)
+    times, detected = time_frames(
+        estimator, frames, roi=settings.roi, warmup=settings.benchmark_warmup)
+    if not times:
+        raise SystemExit(f"no readable images: {settings.image_patterns}")
 
     mean_ms = statistics.mean(times)
     summary = {

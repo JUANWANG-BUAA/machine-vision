@@ -7,12 +7,10 @@ import glob
 import json
 import os
 import re
-from copy import deepcopy
 
 import cv2
 
 from release import draw_result
-from release.config import VisionConfig
 
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
@@ -21,21 +19,6 @@ CSV_FIELDS = [
     "depth_m", "error_m", "abs_error_mm", "reprojection_error_px",
     "held", "roi_source", "tvec", "rvec", "error",
 ]
-
-
-def merge_dict(base, updates):
-    result = deepcopy(base)
-    for key, value in updates.items():
-        if isinstance(value, dict) and isinstance(result.get(key), dict):
-            result[key] = merge_dict(result[key], value)
-        else:
-            result[key] = value
-    return result
-
-
-def load_release_config(settings):
-    with open(settings.config_path, "r", encoding="utf-8") as f:
-        return VisionConfig.from_dict(merge_dict(json.load(f), settings.config_overrides))
 
 
 def ensure_dir(path):
@@ -72,22 +55,44 @@ def parse_distance_m(path):
 
 
 def pose_distance(pose):
-    return pose.distance_corrected_m or pose.distance_m
+    return pose.effective_distance_m
 
 
 def pose_depth(pose):
-    return pose.depth_corrected_m or pose.depth_m
+    return pose.effective_depth_m
+
+
+def iter_frame_results(estimator, paths, roi=None):
+    """Yield (path, FrameResult) for each readable image in paths.
+
+    Tracking state is reset before every frame so each image is treated
+    as an independent sample.
+    """
+    for path in paths:
+        frame = cv2.imread(path)
+        if frame is None:
+            continue
+        estimator.reset_tracking()
+        yield path, estimator.process_frame(frame, roi=roi)
+
+
+def _fmt_m(value):
+    return "NA" if value is None else f"{value:.4f}m"
 
 
 def print_result(result):
-    print(f"detected: {result.detected}  error: {result.error}")
+    print(f"detected: {result.detected}")
+    if result.error:
+        print(f"error: {result.error}")
     print(f"roi_source: {result.metadata.get('roi_source')}")
     print(f"timing_ms: {result.metadata.get('timing_ms')}")
     for idx, tag in enumerate(result.tags):
         pose = tag.pose
+        reproj = pose.reprojection_error_px
+        reproj_s = "NA" if reproj is None else f"{reproj:.3f}px"
         print(
-            f"tag[{idx}] id={tag.tag_id} distance={pose_distance(pose):.4f}m "
-            f"depth={pose_depth(pose):.4f}m reproj={pose.reprojection_error_px:.3f}px "
+            f"tag[{idx}] id={tag.tag_id} distance={_fmt_m(pose_distance(pose))} "
+            f"depth={_fmt_m(pose_depth(pose))} reproj={reproj_s} "
             f"held={pose.held}"
         )
 
@@ -146,10 +151,10 @@ def result_row(path, true_m, result):
     return row
 
 
-def write_rows_csv(path, rows):
+def write_rows_csv(path, rows, fieldnames=CSV_FIELDS):
     ensure_dir(os.path.dirname(path))
     with open(path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
         writer.writeheader()
         writer.writerows(rows)
     print(f"saved: {path}")

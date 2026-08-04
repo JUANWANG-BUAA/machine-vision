@@ -7,12 +7,13 @@ import os
 import cv2
 
 from release import AprilTagEstimator
+from release.config import load_config
 
 from .common import (
     collect_images,
     draw_roi_overlay,
     ensure_dir,
-    load_release_config,
+    iter_frame_results,
     parse_distance_m,
     print_result,
     result_row,
@@ -27,28 +28,28 @@ def run_image(settings):
     frame = cv2.imread(settings.image_path)
     if frame is None:
         raise SystemExit(f"cannot read image: {settings.image_path}")
-    result = AprilTagEstimator(load_release_config(settings)).process_frame(frame, roi=settings.roi)
+    config = load_config(settings.config_path, settings.config_overrides)
+    result = AprilTagEstimator(config).process_frame(frame, roi=settings.roi)
     print_result(result)
     write_json(os.path.join(settings.output_dir, "image_result.json"), result.to_dict())
-    cv2.imwrite(os.path.join(ensure_dir(settings.output_dir), "image_debug.jpg"), draw_roi_overlay(frame, result))
+    if settings.save_debug_images:
+        debug_path = os.path.join(ensure_dir(settings.output_dir), "image_debug.jpg")
+        cv2.imwrite(debug_path, draw_roi_overlay(frame, result))
 
 
 def run_folder(settings):
     images = collect_images(settings.image_patterns)
     if not images:
         raise SystemExit(f"no images found: {settings.image_patterns}")
-    estimator = AprilTagEstimator(load_release_config(settings))
+    estimator = AprilTagEstimator(load_config(settings.config_path, settings.config_overrides))
     rows = []
     debug_dir = ensure_dir(os.path.join(settings.output_dir, "debug"))
-    for path in images:
-        frame = cv2.imread(path)
-        if frame is None:
-            continue
-        estimator.reset_tracking()
-        result = estimator.process_frame(frame, roi=settings.roi)
+    for path, result in iter_frame_results(estimator, images, roi=settings.roi):
         rows.append(result_row(path, parse_distance_m(path), result))
         if settings.save_debug_images:
-            cv2.imwrite(os.path.join(debug_dir, os.path.basename(path)), draw_roi_overlay(frame, result))
+            frame = cv2.imread(path)
+            cv2.imwrite(os.path.join(debug_dir, os.path.basename(path)),
+                        draw_roi_overlay(frame, result))
 
     write_rows_csv(os.path.join(settings.output_dir, "details.csv"), rows)
     summary = summary_for_rows(rows)
@@ -61,4 +62,5 @@ def run_folder(settings):
         )
     else:
         print(f"images={summary['images']} detected={summary['detected']}")
-    save_distance_plot(os.path.join(settings.output_dir, "distance_plot.png"), rows, settings)
+    if settings.make_plot:
+        save_distance_plot(os.path.join(settings.output_dir, "distance_plot.png"), rows)
