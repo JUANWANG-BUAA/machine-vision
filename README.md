@@ -1,6 +1,12 @@
 # AprilTag Monocular Vision
 
-AprilTag 单目检测、距离测量与 6DOF 位姿估计工程。项目包含一个可直接运行的工作流入口、一个对外集成 SDK，以及用于合成实验、标定和调试的内部模块。
+[![CI](https://github.com/JUANWANG-BUAA/machine-vision/actions/workflows/ci.yml/badge.svg)](https://github.com/JUANWANG-BUAA/machine-vision/actions/workflows/ci.yml)
+[![Showcase](https://img.shields.io/badge/Showcase-GitHub_Pages-0f766e)](https://juanwang-buaa.github.io/machine-vision/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+
+AprilTag 单目检测、毫米级测距与 6DOF 位姿估计工程。项目包含可直接运行的工作流入口（`run.py`）、对外集成 SDK（`release/`）、共享视觉几何库（`vision/`）、合成退化实验流水线（`experiment/` + `sim/`）以及基于 GitHub Pages 的交互式展示台。
+
+> **交互式在线展示台**：[https://juanwang-buaa.github.io/machine-vision/](https://juanwang-buaa.github.io/machine-vision/)（源码位于 [`docs/index.html`](./docs/index.html)，包含动态 ROI 沙盒、实测 18 帧误差明细与高清预览画廊）。
 
 ## 快速开始
 
@@ -82,7 +88,8 @@ def main():
 | `tools/` | 可选交互工具，例如标签平面距离测量。 |
 | `camera_profiles/` | 可复用相机标定 JSON。 |
 | `data/` | 已入库的示例资产（`images/`、`print/`、`real_distance*/`）与本地生成产物。 |
-| `.github/` | GitHub Actions CI（compileall + unittest，Python 3.9/3.11/3.12）。 |
+| `docs/` | 交互式展示界面（[`docs/index.html`](./docs/index.html)）与同步可视化素材（`docs/assets/`）。 |
+| `.github/` | GitHub Actions CI（compileall + unittest，Python 3.9/3.11/3.12）与 Pages 部署。 |
 
 ## Release SDK
 

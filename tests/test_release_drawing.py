@@ -90,6 +90,44 @@ class DrawResultTest(unittest.TestCase):
         self.assertIs(out, frame)
         self.assertGreater(int(np.count_nonzero(frame)), 0)
 
+    def test_multi_tag_and_roi_overlay(self):
+        from runner.common import draw_roi_overlay
+
+        res = make_detected_result()
+        tag2 = TagResult(
+            tag_id=7,
+            corners=np.array(
+                [[360.0, 160.0], [440.0, 160.0], [440.0, 240.0], [360.0, 240.0]]),
+            center_px=np.array([400.0, 200.0]),
+            bbox=(360.0, 160.0, 80.0, 80.0),
+            area_px2=6400.0,
+            avg_edge_px=80.0,
+            roi=None,
+            pose=res.tags[0].pose,
+        )
+        res.tags.append(tag2)
+        res.metadata["roi"] = (180, 130, 280, 130)
+        res.metadata["dynamic_roi"] = {"next_roi": (160, 120, 320, 150)}
+        out = draw_roi_overlay(self.frame, res)
+        self.assertEqual(out.shape, self.frame.shape)
+        self.assertGreater(int(np.count_nonzero(out)), 0)
+
+    def test_save_distance_plot_writes_png(self):
+        import tempfile
+        from pathlib import Path
+        from runner.plot import save_distance_plot
+
+        rows = [
+            {"true_m": 0.5, "detected": True, "distance_m": 0.496, "abs_error_mm": 4.0},
+            {"true_m": 0.5, "detected": True, "distance_m": 0.502, "abs_error_mm": 2.0},
+            {"true_m": 1.0, "detected": True, "distance_m": 0.994, "abs_error_mm": 6.0},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "distance.png"
+            save_distance_plot(str(out_path), rows)
+            self.assertTrue(out_path.exists())
+            self.assertGreater(out_path.stat().st_size, 1000)
+
 
 if __name__ == "__main__":
     unittest.main()

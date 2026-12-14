@@ -1,0 +1,1209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AprilTag Monocular Vision · 6DOF 位姿估计与动态 ROI 展示台</title>
+  <style>
+    :root {
+      --bg: #f7f7f5;
+      --surface: #ffffff;
+      --surface-alt: #f1f3f5;
+      --ink: #111827;
+      --ink-muted: #4b5563;
+      --ink-faint: #6b7280;
+      --border: #e2e5ea;
+      --accent: #0f766e;
+      --accent-soft: #ecfdf5;
+      --amber: #b45309;
+      --amber-soft: #fffbeb;
+      --cobalt: #1d4ed8;
+      --red: #b91c1c;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      --serif: Georgia, "Noto Serif SC", "Source Han Serif SC", serif;
+      --radius: 10px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 15px;
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre { font-family: var(--mono); }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(247, 247, 245, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--ink);
+    }
+    .brand-mark {
+      width: 24px;
+      height: 24px;
+      border-radius: 5px;
+      background: var(--ink);
+      display: grid;
+      place-items: center;
+      color: #fff;
+      font-family: var(--mono);
+      font-size: 12px;
+      font-weight: 700;
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+    .nav a {
+      color: var(--ink-muted);
+      font-size: 13.5px;
+      font-weight: 500;
+    }
+    .nav a:hover { color: var(--ink); text-decoration: none; }
+
+    .lang-btn {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      padding: 5px 11px;
+      border-radius: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: var(--mono);
+    }
+    .lang-btn:hover { border-color: var(--ink-muted); }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 36px 24px 72px;
+    }
+
+    .hero {
+      display: grid;
+      grid-template-columns: 1.25fr 0.95fr;
+      gap: 28px;
+      align-items: start;
+      margin-bottom: 32px;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid #ccebe3;
+      padding: 3px 10px;
+      border-radius: 999px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      font-family: var(--serif);
+      font-size: clamp(28px, 3.6vw, 40px);
+      line-height: 1.18;
+      letter-spacing: -0.02em;
+      margin: 0 0 14px;
+      font-weight: 700;
+    }
+    .lead {
+      color: var(--ink-muted);
+      font-size: 16px;
+      margin: 0 0 22px;
+      max-width: 62ch;
+    }
+    .hero-actions {
+      display: flex;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 9px 16px;
+      border-radius: 7px;
+      font-size: 13.5px;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: var(--ink);
+      color: #fff;
+      border-color: var(--ink);
+    }
+    .btn:hover { text-decoration: none; border-color: var(--ink-muted); }
+    .btn-primary:hover { background: #1f2937; border-color: #1f2937; }
+
+    .hero-preview {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      box-shadow: 0 1px 3px rgba(17, 24, 39, 0.04);
+    }
+    .hero-preview img {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: zoom-in;
+    }
+    .hero-preview-cap {
+      padding: 10px 14px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      font-family: var(--mono);
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-bottom: 44px;
+    }
+    .kpi {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px 18px;
+    }
+    .kpi-label {
+      font-size: 12.5px;
+      color: var(--ink-faint);
+      margin-bottom: 6px;
+    }
+    .kpi-val {
+      font-family: var(--mono);
+      font-size: 25px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      margin-top: 4px;
+      font-size: 12px;
+      color: var(--ink-muted);
+      font-family: var(--mono);
+    }
+    .kpi.accent .kpi-val { color: var(--accent); }
+
+    section { margin-bottom: 52px; }
+    .sec-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+      margin-bottom: 20px;
+      flex-wrap: wrap;
+    }
+    .sec-head h2 {
+      font-family: var(--serif);
+      font-size: 22px;
+      margin: 0;
+      letter-spacing: -0.01em;
+    }
+    .sec-head span {
+      font-size: 13px;
+      color: var(--ink-faint);
+      font-family: var(--mono);
+    }
+
+    .tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .tab {
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--ink-muted);
+      padding: 7px 13px;
+      border-radius: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: var(--ink);
+      color: #fff;
+      border-color: var(--ink);
+    }
+
+    .gallery-stage {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .gallery-stage img {
+      display: block;
+      width: 100%;
+      max-height: 580px;
+      object-fit: contain;
+      background: #fafafa;
+      cursor: zoom-in;
+    }
+    .gallery-meta {
+      padding: 14px 18px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .gallery-meta h3 { margin: 0 0 4px; font-size: 15.5px; }
+    .gallery-meta p { margin: 0; color: var(--ink-muted); font-size: 13.5px; }
+
+    .thumb-strip {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .thumb {
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: var(--surface);
+      overflow: hidden;
+      cursor: pointer;
+      padding: 0;
+      text-align: left;
+    }
+    .thumb.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.16); }
+    .thumb img {
+      width: 100%;
+      height: 68px;
+      object-fit: cover;
+      display: block;
+    }
+    .thumb div {
+      padding: 5px 7px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .sim-grid {
+      display: grid;
+      grid-template-columns: 1.35fr 0.85fr;
+      gap: 18px;
+      align-items: stretch;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px;
+    }
+    .sim-canvas-wrap {
+      background: #14181f;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid #2b3240;
+    }
+    canvas#roiCanvas {
+      display: block;
+      width: 100%;
+      height: auto;
+      cursor: grab;
+    }
+    canvas#roiCanvas:active { cursor: grabbing; }
+
+    .ctrl-row {
+      margin-bottom: 14px;
+    }
+    .ctrl-row label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 5px;
+    }
+    .ctrl-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .pill-checks {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+    .chip-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-alt);
+      cursor: pointer;
+    }
+    .sim-log {
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      padding: 10px 12px;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      color: var(--ink);
+    }
+
+    .filter-bar {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+    }
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 9px 12px;
+      text-align: left;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    th {
+      background: var(--surface-alt);
+      font-weight: 600;
+      color: var(--ink-muted);
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: var(--mono); }
+    .err-bar-track {
+      display: inline-block;
+      width: 90px;
+      height: 7px;
+      background: #eef1f4;
+      border-radius: 999px;
+      vertical-align: middle;
+      margin-right: 8px;
+      overflow: hidden;
+    }
+    .err-bar-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: var(--accent);
+    }
+    .err-bar-fill.warn { background: var(--amber); }
+
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 18px;
+    }
+    pre.code-block {
+      margin: 0;
+      background: #14181f;
+      color: #e5e7eb;
+      padding: 16px;
+      border-radius: 8px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    .copy-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .copy-head h3 { margin: 0; font-size: 15px; }
+
+    .lightbox {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(15, 23, 42, 0.88);
+      display: none;
+      place-items: center;
+      padding: 24px;
+    }
+    .lightbox.open { display: grid; }
+    .lightbox img {
+      max-width: 94vw;
+      max-height: 88vh;
+      border-radius: 8px;
+      background: #fff;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .lightbox-close {
+      position: fixed;
+      top: 16px;
+      right: 22px;
+      background: #fff;
+      color: #111827;
+      border: none;
+      border-radius: 999px;
+      width: 34px;
+      height: 34px;
+      font-size: 18px;
+      cursor: pointer;
+      font-weight: 700;
+    }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 22px;
+      color: var(--ink-faint);
+      font-size: 13px;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    @media (max-width: 920px) {
+      .hero, .sim-grid, .two-col { grid-template-columns: 1fr; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .thumb-strip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-mark">MV</span>
+        <span>AprilTag Monocular Vision</span>
+      </div>
+      <nav class="nav">
+        <a href="#gallery" data-i18n="nav_gallery">可视化展示</a>
+        <a href="#sandbox" data-i18n="nav_sandbox">动态 ROI 沙盒</a>
+        <a href="#metrics" data-i18n="nav_metrics">实测精度数据</a>
+        <a href="#sdk" data-i18n="nav_sdk">SDK 与架构</a>
+        <a href="https://github.com/JUANWANG-BUAA/machine-vision" target="_blank" rel="noreferrer">GitHub ↗</a>
+        <button id="langToggle" class="lang-btn" type="button">EN / 中文</button>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div>
+        <div class="eyebrow" data-i18n="eyebrow">OpenCV ArUco · IPPE_SQUARE 6DOF · Dynamic ROI</div>
+        <h1 data-i18n="hero_title">单目 AprilTag 检测、毫米级测距与 6DOF 位姿估计工程</h1>
+        <p class="lead" data-i18n="hero_lead">
+          集成了可复用对外 SDK（<code>release/</code>）、共享视觉几何层（<code>vision/</code>）、多 Tag 并集动态 ROI 跟踪器与合成退化实验平台。在 1920×1080 真实实验箱数据集（0.3m–1.5m）上实测平均绝对误差 5.79 mm，开启动态 ROI 后吞吐提升至 2.05×。
+        </p>
+        <div class="hero-actions">
+          <a class="btn btn-primary" href="#sandbox" data-i18n="cta_sandbox">体验动态 ROI 沙盒</a>
+          <a class="btn" href="#sdk" data-i18n="cta_sdk">接入 Release SDK</a>
+          <a class="btn" href="https://github.com/JUANWANG-BUAA/machine-vision" target="_blank" rel="noreferrer">GitHub Repo</a>
+        </div>
+      </div>
+      <div class="hero-preview">
+        <img id="heroImg" src="./assets/real_detection.jpg" alt="Real Image Detection HUD" />
+        <div class="hero-preview-cap">
+          <span data-i18n="hero_cap">1920×1080 实景 6DOF HUD · 0.496 m</span>
+          <span class="mono">reproj 0.91 px</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="kpi-grid">
+      <div class="kpi accent">
+        <div class="kpi-label" data-i18n="kpi_mae_label">实测平均绝对误差 (MAE)</div>
+        <div class="kpi-val" id="kpiMae">5.79 mm</div>
+        <div class="kpi-sub" id="kpiMaeSub">n = 18 · 0.30m – 1.50m</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label" data-i18n="kpi_rmse_label">均方根误差 (RMSE)</div>
+        <div class="kpi-val" id="kpiRmse">6.42 mm</div>
+        <div class="kpi-sub" id="kpiMaxSub">max |err| = 10.53 mm</div>
+      </div>
+      <div class="kpi accent">
+        <div class="kpi-label" data-i18n="kpi_speedup_label">动态 ROI 实测加速比</div>
+        <div class="kpi-val" id="kpiSpeedup">2.05×</div>
+        <div class="kpi-sub" id="kpiLatencySub">7.22 ms → 3.52 ms / frame</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label" data-i18n="kpi_fps_label">1080p 处理吞吐量</div>
+        <div class="kpi-val" id="kpiFps">284.5 FPS</div>
+        <div class="kpi-sub" id="kpiFpsSub">Full Frame: 138.5 FPS</div>
+      </div>
+    </section>
+
+    <section id="gallery">
+      <div class="sec-head">
+        <h2 data-i18n="sec_gallery">可视化输出与精度图表</h2>
+        <span data-i18n="sec_gallery_hint">点击主图或缩略图切换 · 点击大图可缩放审阅</span>
+      </div>
+      <div class="gallery-stage">
+        <img id="stageImg" src="./assets/real_detection.jpg" alt="Showcase Preview" />
+        <div class="gallery-meta">
+          <div>
+            <h3 id="stageTitle">实景图像 6DOF 检测与实验室 HUD</h3>
+            <p id="stageDesc">展示 TL/TR/BR/BL 四角点精度括号、防遮挡标签徽章、三维坐标轴及左上角状态 HUD。</p>
+          </div>
+          <button id="zoomStageBtn" class="btn" type="button" data-i18n="zoom_btn">放大审阅</button>
+        </div>
+      </div>
+      <div class="thumb-strip" id="thumbStrip"></div>
+    </section>
+
+    <section id="sandbox">
+      <div class="sec-head">
+        <h2 data-i18n="sec_sandbox">交互式动态 ROI 与多 Tag 跟踪沙盒</h2>
+        <span data-i18n="sec_sandbox_hint">拖动画面中的 Tag #0 · 观察 RoiTracker 的裁剪、漏检与周期全图恢复</span>
+      </div>
+      <div class="sim-grid">
+        <div class="card">
+          <div class="sim-canvas-wrap">
+            <canvas id="roiCanvas" width="760" height="430"></canvas>
+          </div>
+        </div>
+        <div class="card">
+          <div class="pill-checks">
+            <label class="chip-toggle">
+              <input id="simDynRoi" type="checkbox" checked />
+              <span data-i18n="sim_enable_roi">启用 Dynamic ROI</span>
+            </label>
+            <label class="chip-toggle">
+              <input id="simSecondTag" type="checkbox" checked />
+              <span data-i18n="sim_second_tag">画面右侧出现 Tag #1</span>
+            </label>
+          </div>
+          <div class="ctrl-row">
+            <label>
+              <span data-i18n="sim_expand">ROI 外扩系数 (expand)</span>
+              <span class="mono" id="simExpandVal">1.50×</span>
+            </label>
+            <input id="simExpand" type="range" min="1.1" max="2.4" step="0.1" value="1.5" />
+          </div>
+          <div class="ctrl-row">
+            <label>
+              <span data-i18n="sim_interval">周期全图扫描间隔 (full_scan_interval)</span>
+              <span class="mono" id="simIntervalVal">3 帧</span>
+            </label>
+            <input id="simInterval" type="range" min="2" max="10" step="1" value="3" />
+          </div>
+          <div class="ctrl-row">
+            <label>
+              <span data-i18n="sim_depth">仿真目标距离 Z (m)</span>
+              <span class="mono" id="simDepthVal">0.85 m</span>
+            </label>
+            <input id="simDepth" type="range" min="0.30" max="1.60" step="0.05" value="0.85" />
+          </div>
+          <div class="hero-actions" style="margin-bottom: 14px;">
+            <button id="simStepBtn" class="btn btn-primary" type="button" data-i18n="sim_step">步进一帧</button>
+            <button id="simAutoBtn" class="btn" type="button" data-i18n="sim_auto">自动播放</button>
+            <button id="simResetBtn" class="btn" type="button" data-i18n="sim_reset">重置追踪</button>
+          </div>
+          <div class="sim-log" id="simLog"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="metrics">
+      <div class="sec-head">
+        <h2 data-i18n="sec_metrics">1920×1080 真实数据集逐样本测距明细</h2>
+        <span data-i18n="sec_metrics_hint">数据由 examples/generate_demo_assets.py 实跑导出 (showcase_data.json)</span>
+      </div>
+      <div class="filter-bar">
+        <button class="tab active" data-dist="all" type="button">All (18)</button>
+        <button class="tab" data-dist="0.3" type="button">0.30 m</button>
+        <button class="tab" data-dist="0.5" type="button">0.50 m</button>
+        <button class="tab" data-dist="0.7" type="button">0.70 m</button>
+        <button class="tab" data-dist="1.0" type="button">1.00 m</button>
+        <button class="tab" data-dist="1.2" type="button">1.20 m</button>
+        <button class="tab" data-dist="1.5" type="button">1.50 m</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Sample</th>
+              <th>Ground Truth</th>
+              <th>Distance</th>
+              <th>Depth Z</th>
+              <th>Signed Error</th>
+              <th>|Error|</th>
+              <th>Reproj Error</th>
+            </tr>
+          </thead>
+          <tbody id="sampleTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="sdk">
+      <div class="sec-head">
+        <h2 data-i18n="sec_sdk">SDK 快速接入与工程架构</h2>
+        <span>run.py → runner/ → release/ → vision/</span>
+      </div>
+      <div class="two-col">
+        <div class="card">
+          <div class="copy-head">
+            <h3 data-i18n="sdk_py_title">Release SDK 帧级调用</h3>
+            <button class="lang-btn copy-btn" data-copy="sdkCode" type="button">Copy</button>
+          </div>
+          <pre id="sdkCode" class="code-block">from release import AprilTagEstimator, draw_result, load_config
+
+config = load_config("release/default_config.json", overrides={
+    "detection": {"dynamic_roi": {"enabled": True, "full_scan_interval": 10}},
+    "pose": {"pnp_flag": "IPPE_SQUARE", "stable": True},
+})
+estimator = AprilTagEstimator(config)
+
+result = estimator.process_frame(frame_bgr)
+if result.detected:
+    for tag in result.tags:
+        print(tag.tag_id, tag.pose.effective_distance_m, tag.pose.tvec)
+vis = draw_result(frame_bgr, result, show_axes=True, show_panel=True)</pre>
+        </div>
+        <div class="card">
+          <div class="copy-head">
+            <h3 data-i18n="sdk_cli_title">CLI · 演示生成 · 测试验证</h3>
+            <button class="lang-btn copy-btn" data-copy="cliCode" type="button">Copy</button>
+          </div>
+          <pre id="cliCode" class="code-block"># 单帧 CLI 检测与可视化输出
+python -m release.cli --image data/real_distance/d050_001.jpg --debug-image out.jpg
+
+# 重新生成所有演示图与展示数据
+python examples/generate_demo_assets.py
+
+# 合成实验流水线与全量单元测试 (51+ tests)
+python -m experiment.pipeline --steps gen detect eval
+python -m unittest discover -s tests</pre>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      <span>AprilTag Monocular Vision · MIT License · JUANWANG-BUAA</span>
+      <span><a href="https://github.com/JUANWANG-BUAA/machine-vision" target="_blank" rel="noreferrer">GitHub</a> · <a href="https://gitee.com/juanwangshere/machine-vision" target="_blank" rel="noreferrer">Gitee</a></span>
+    </footer>
+  </main>
+
+  <div class="lightbox" id="lightbox">
+    <button class="lightbox-close" id="lightboxClose" type="button" aria-label="Close">×</button>
+    <img id="lightboxImg" src="" alt="Expanded preview" />
+  </div>
+
+  <script>
+    const FALLBACK_DATA = {
+      distance_summary: { count: 18, mean_abs_error_mm: 5.79, rmse_mm: 6.42, max_abs_error_mm: 10.53 },
+      benchmark: { resolution: "1920x1080", frame_count: 18, rounds: 6, full_frame_ms: 6.821, full_frame_fps: 146.6, dynamic_roi_ms: 3.398, dynamic_roi_fps: 294.3, speedup: 2.01 },
+      distance_samples: [
+        { file: "d030_001.jpg", true_m: 0.3, distance_m: 0.2989, depth_m: 0.2986, error_mm: -1.1, abs_error_mm: 1.1, reprojection_error_px: 3.178 },
+        { file: "d030_002.jpg", true_m: 0.3, distance_m: 0.3075, depth_m: 0.3073, error_mm: 7.54, abs_error_mm: 7.54, reprojection_error_px: 0.972 },
+        { file: "d030_003.jpg", true_m: 0.3, distance_m: 0.3021, depth_m: 0.298, error_mm: 2.15, abs_error_mm: 2.15, reprojection_error_px: 0.534 },
+        { file: "d050_001.jpg", true_m: 0.5, distance_m: 0.4963, depth_m: 0.4962, error_mm: -3.75, abs_error_mm: 3.75, reprojection_error_px: 0.911 },
+        { file: "d050_002.jpg", true_m: 0.5, distance_m: 0.4914, depth_m: 0.4914, error_mm: -8.6, abs_error_mm: 8.6, reprojection_error_px: 0.366 },
+        { file: "d050_003.jpg", true_m: 0.5, distance_m: 0.4984, depth_m: 0.4976, error_mm: -1.58, abs_error_mm: 1.58, reprojection_error_px: 0.493 },
+        { file: "d070_001.jpg", true_m: 0.7, distance_m: 0.6943, depth_m: 0.6941, error_mm: -5.71, abs_error_mm: 5.71, reprojection_error_px: 0.696 },
+        { file: "d070_002.jpg", true_m: 0.7, distance_m: 0.6895, depth_m: 0.689, error_mm: -10.53, abs_error_mm: 10.53, reprojection_error_px: 0.362 },
+        { file: "d070_003.jpg", true_m: 0.7, distance_m: 0.6963, depth_m: 0.6906, error_mm: -3.65, abs_error_mm: 3.65, reprojection_error_px: 0.07 },
+        { file: "d100_001.jpg", true_m: 1.0, distance_m: 0.9922, depth_m: 0.9918, error_mm: -7.85, abs_error_mm: 7.85, reprojection_error_px: 0.208 },
+        { file: "d100_002.jpg", true_m: 1.0, distance_m: 0.9973, depth_m: 0.9972, error_mm: -2.68, abs_error_mm: 2.68, reprojection_error_px: 0.178 },
+        { file: "d100_003.jpg", true_m: 1.0, distance_m: 0.994, depth_m: 0.9935, error_mm: -5.97, abs_error_mm: 5.97, reprojection_error_px: 0.086 },
+        { file: "d120_001.jpg", true_m: 1.2, distance_m: 1.1895, depth_m: 1.1892, error_mm: -10.5, abs_error_mm: 10.5, reprojection_error_px: 0.225 },
+        { file: "d120_002.jpg", true_m: 1.2, distance_m: 1.1931, depth_m: 1.1926, error_mm: -6.85, abs_error_mm: 6.85, reprojection_error_px: 0.134 },
+        { file: "d120_003.jpg", true_m: 1.2, distance_m: 1.1941, depth_m: 1.1899, error_mm: -5.93, abs_error_mm: 5.93, reprojection_error_px: 0.012 },
+        { file: "d150_001.jpg", true_m: 1.5, distance_m: 1.4917, depth_m: 1.491, error_mm: -8.31, abs_error_mm: 8.31, reprojection_error_px: 0.074 },
+        { file: "d150_002.jpg", true_m: 1.5, distance_m: 1.4948, depth_m: 1.4943, error_mm: -5.19, abs_error_mm: 5.19, reprojection_error_px: 0.047 },
+        { file: "d150_003.jpg", true_m: 1.5, distance_m: 1.4937, depth_m: 1.4937, error_mm: -6.26, abs_error_mm: 6.26, reprojection_error_px: 0.098 }
+      ]
+    };
+
+    const GALLERY = [
+      {
+        src: "./assets/real_detection.jpg",
+        shortZh: "实景 6DOF",
+        shortEn: "Real 6DOF",
+        titleZh: "实景图像 6DOF 检测与实验室 HUD",
+        titleEn: "Real Image 6DOF Detection & HUD",
+        descZh: "展示四角点精密括号、高对比度 Tag 徽章、3D 坐标轴与左上角实时状态 HUD。",
+        descEn: "Precision corner brackets, high-contrast tag badge, 3D pose axes, and telemetry HUD."
+      },
+      {
+        src: "./assets/synthetic_detection.jpg",
+        shortZh: "仿真检测",
+        shortEn: "Synthetic",
+        titleZh: "合成基准图像检测与重投影验证",
+        titleEn: "Synthetic Benchmark Detection",
+        descZh: "用于验证坐标定义、IPPE_SQUARE 位姿解算与抗退化流水线的合成测试样本。",
+        descEn: "Synthetic ground-truth marker verifying coordinate frame and IPPE_SQUARE pose."
+      },
+      {
+        src: "./assets/roi_full_scan_sequence.jpg",
+        shortZh: "ROI 扫描序列",
+        shortEn: "ROI Sequence",
+        titleZh: "动态 ROI 时序与周期全图扫描恢复",
+        titleEn: "Dynamic ROI & Periodic Full Scan",
+        descZh: "展示单 Tag 裁剪如何暂时漏掉新入场 Tag #1，并在 full_scan_interval 到期后自动恢复多 Tag 并集跟踪。",
+        descEn: "Illustrates dynamic crop missing a new tag and periodic full_scan restoring union tracking."
+      },
+      {
+        src: "./assets/multitag_union_roi.jpg",
+        shortZh: "多 Tag 并集",
+        shortEn: "Multi-tag ROI",
+        titleZh: "多 Tag 外接矩形并集与外扩 ROI",
+        titleEn: "Multi-Tag Union & Expanded ROI",
+        descZh: "将全部已检测 Tag 的 bbox 合并为外接并集并按 1.5× 外扩，作为下一帧的动态检测窗口。",
+        descEn: "Merges all detected tag bboxes into an expanded 1.5x union box for the next frame."
+      },
+      {
+        src: "./assets/distance_comparison.png",
+        shortZh: "精度残差图",
+        shortEn: "Accuracy Plot",
+        titleZh: "0.30m – 1.50m 真实距离精度与分组残差带",
+        titleEn: "Real Dataset Accuracy & Residual Envelope",
+        descZh: "左图对比实测距离与理想 y=x，右图展示各距离分组均值残差曲线及 Min-Max 包络。",
+        descEn: "Measured vs ground-truth parity on the left and grouped mean/min-max residuals on the right."
+      },
+      {
+        src: "./assets/optimization_comparison.png",
+        shortZh: "ROI 加速对比",
+        shortEn: "ROI Benchmark",
+        titleZh: "1920×1080 全图检测 vs 动态 ROI 耗时与吞吐对比",
+        titleEn: "Full Frame vs Dynamic ROI Latency & Throughput",
+        descZh: "实测动态 ROI 将单帧平均耗时从 6.82 ms 降至 3.40 ms，吞吐从 146.6 FPS 提升至 294.3 FPS（2.01×）。",
+        descEn: "Dynamic ROI lowers mean latency from 6.82 ms to 3.40 ms and doubles throughput to 294.3 FPS."
+      }
+    ];
+
+    const I18N = {
+      zh: {
+        nav_gallery: "可视化展示",
+        nav_sandbox: "动态 ROI 沙盒",
+        nav_metrics: "实测精度数据",
+        nav_sdk: "SDK 与架构",
+        eyebrow: "OpenCV ArUco · IPPE_SQUARE 6DOF · Dynamic ROI",
+        hero_title: "单目 AprilTag 检测、毫米级测距与 6DOF 位姿估计工程",
+        hero_lead: "集成了可复用对外 SDK（release/）、共享视觉几何层（vision/）、多 Tag 并集动态 ROI 跟踪器与合成退化实验平台。在 1920×1080 真实实验箱数据集（0.3m–1.5m）上实测平均绝对误差 5.79 mm，开启动态 ROI 后吞吐提升至 2.01×。",
+        cta_sandbox: "体验动态 ROI 沙盒",
+        cta_sdk: "接入 Release SDK",
+        hero_cap: "1920×1080 实景 6DOF HUD · 0.496 m",
+        kpi_mae_label: "实测平均绝对误差 (MAE)",
+        kpi_rmse_label: "均方根误差 (RMSE)",
+        kpi_speedup_label: "动态 ROI 实测加速比",
+        kpi_fps_label: "1080p 处理吞吐量",
+        sec_gallery: "可视化输出与精度图表",
+        sec_gallery_hint: "点击缩略图切换 · 点击大图可放大审阅",
+        zoom_btn: "放大审阅",
+        sec_sandbox: "交互式动态 ROI 与多 Tag 跟踪沙盒",
+        sec_sandbox_hint: "拖动画面中的 Tag #0 · 观察 RoiTracker 的裁剪、漏检与周期全图恢复",
+        sim_enable_roi: "启用 Dynamic ROI",
+        sim_second_tag: "画面右侧出现 Tag #1",
+        sim_expand: "ROI 外扩系数 (expand)",
+        sim_interval: "周期全图扫描间隔 (full_scan_interval)",
+        sim_depth: "仿真目标距离 Z (m)",
+        sim_step: "步进一帧",
+        sim_auto: "自动播放",
+        sim_reset: "重置追踪",
+        sec_metrics: "1920×1080 真实数据集逐样本测距明细",
+        sec_metrics_hint: "数据由 examples/generate_demo_assets.py 实跑导出 (showcase_data.json)",
+        sec_sdk: "SDK 快速接入与工程架构",
+        sdk_py_title: "Release SDK 帧级调用",
+        sdk_cli_title: "CLI · 演示生成 · 测试验证"
+      },
+      en: {
+        nav_gallery: "Showcase",
+        nav_sandbox: "ROI Sandbox",
+        nav_metrics: "Measured Data",
+        nav_sdk: "SDK & CLI",
+        eyebrow: "OpenCV ArUco · IPPE_SQUARE 6DOF · Dynamic ROI",
+        hero_title: "Monocular AprilTag Detection, Millimeter Ranging & 6DOF Pose",
+        hero_lead: "Modular pipeline combining a production Release SDK (release/), shared geometry primitives (vision/), multi-tag union dynamic ROI tracking, and a synthetic degradation benchmark. Achieves 5.79 mm MAE across 0.3m–1.5m real 1080p frames with 2.01× throughput speedup.",
+        cta_sandbox: "Try ROI Sandbox",
+        cta_sdk: "Use Release SDK",
+        hero_cap: "1920×1080 Real 6DOF HUD · 0.496 m",
+        kpi_mae_label: "Mean Absolute Error (MAE)",
+        kpi_rmse_label: "Root Mean Square Error (RMSE)",
+        kpi_speedup_label: "Dynamic ROI Speedup",
+        kpi_fps_label: "1080p Throughput",
+        sec_gallery: "Visual Outputs & Evaluation Plots",
+        sec_gallery_hint: "Switch tabs below · Click main visual to expand",
+        zoom_btn: "Expand View",
+        sec_sandbox: "Interactive Dynamic ROI & Multi-Tag Sandbox",
+        sec_sandbox_hint: "Drag Tag #0 on the canvas · Inspect crop tracking, miss, and periodic full_scan",
+        sim_enable_roi: "Enable Dynamic ROI",
+        sim_second_tag: "Show Tag #1 on right",
+        sim_expand: "ROI Expand Factor",
+        sim_interval: "Periodic Full Scan Interval",
+        sim_depth: "Simulated Tag Depth Z (m)",
+        sim_step: "Step Frame",
+        sim_auto: "Auto Play",
+        sim_reset: "Reset Tracker",
+        sec_metrics: "1920×1080 Real Dataset Per-Sample Ranging Table",
+        sec_metrics_hint: "Measured directly by examples/generate_demo_assets.py (showcase_data.json)",
+        sec_sdk: "Release SDK & CLI Quickstart",
+        sdk_py_title: "Release SDK Frame API",
+        sdk_cli_title: "CLI · Demo Assets · Tests"
+      }
+    };
+
+    let lang = "zh";
+    let activeIdx = 0;
+    let data = FALLBACK_DATA;
+
+    function applyI18n() {
+      const dict = I18N[lang];
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        const k = el.dataset.i18n;
+        if (dict[k]) el.textContent = dict[k];
+      });
+      renderGallery();
+      renderSim();
+    }
+
+    function renderGallery() {
+      const strip = document.getElementById("thumbStrip");
+      strip.innerHTML = "";
+      GALLERY.forEach((item, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "thumb" + (idx === activeIdx ? " active" : "");
+        btn.innerHTML = `<img src="${item.src}" alt="${item.shortEn}" /><div>${lang === "zh" ? item.shortZh : item.shortEn}</div>`;
+        btn.onclick = () => { activeIdx = idx; renderGallery(); };
+        strip.appendChild(btn);
+      });
+      const cur = GALLERY[activeIdx];
+      document.getElementById("stageImg").src = cur.src;
+      document.getElementById("stageTitle").textContent = lang === "zh" ? cur.titleZh : cur.titleEn;
+      document.getElementById("stageDesc").textContent = lang === "zh" ? cur.descZh : cur.descEn;
+    }
+
+    function renderKPIs() {
+      const s = data.distance_summary;
+      const b = data.benchmark;
+      document.getElementById("kpiMae").textContent = `${s.mean_abs_error_mm.toFixed(2)} mm`;
+      document.getElementById("kpiMaeSub").textContent = `n = ${s.count} · 0.30m – 1.50m`;
+      document.getElementById("kpiRmse").textContent = `${s.rmse_mm.toFixed(2)} mm`;
+      document.getElementById("kpiMaxSub").textContent = `max |err| = ${s.max_abs_error_mm.toFixed(2)} mm`;
+      document.getElementById("kpiSpeedup").textContent = `${b.speedup.toFixed(2)}×`;
+      document.getElementById("kpiLatencySub").textContent = `${b.full_frame_ms.toFixed(2)} ms → ${b.dynamic_roi_ms.toFixed(2)} ms`;
+      document.getElementById("kpiFps").textContent = `${b.dynamic_roi_fps.toFixed(1)} FPS`;
+      document.getElementById("kpiFpsSub").textContent = `Full Frame: ${b.full_frame_fps.toFixed(1)} FPS`;
+    }
+
+    let distFilter = "all";
+    function renderTable() {
+      const tbody = document.getElementById("sampleTbody");
+      const rows = data.distance_samples.filter((r) => distFilter === "all" || Math.abs(r.true_m - Number(distFilter)) < 0.01);
+      tbody.innerHTML = rows.map((r) => {
+        const pct = Math.min(100, (r.abs_error_mm / 12) * 100);
+        const warn = r.abs_error_mm > 8 ? " warn" : "";
+        const sign = r.error_mm >= 0 ? "+" : "";
+        return `<tr>
+          <td class="mono">${r.file}</td>
+          <td class="mono">${r.true_m.toFixed(2)} m</td>
+          <td class="mono">${r.distance_m.toFixed(4)} m</td>
+          <td class="mono">${r.depth_m !== null ? r.depth_m.toFixed(4) + " m" : "NA"}</td>
+          <td class="mono">${sign}${r.error_mm.toFixed(2)} mm</td>
+          <td class="mono"><span class="err-bar-track"><span class="err-bar-fill${warn}" style="width:${pct}%"></span></span>${r.abs_error_mm.toFixed(2)} mm</td>
+          <td class="mono">${r.reprojection_error_px !== null ? r.reprojection_error_px.toFixed(3) + " px" : "NA"}</td>
+        </tr>`;
+      }).join("");
+    }
+
+    document.querySelectorAll("[data-dist]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-dist]").forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        distFilter = btn.dataset.dist;
+        renderTable();
+      });
+    });
+
+    // Lightbox
+    const lightbox = document.getElementById("lightbox");
+    const lightboxImg = document.getElementById("lightboxImg");
+    function openLightbox(src) {
+      lightboxImg.src = src;
+      lightbox.classList.add("open");
+    }
+    document.getElementById("heroImg").onclick = () => openLightbox("./assets/real_detection.jpg");
+    document.getElementById("stageImg").onclick = () => openLightbox(GALLERY[activeIdx].src);
+    document.getElementById("zoomStageBtn").onclick = () => openLightbox(GALLERY[activeIdx].src);
+    document.getElementById("lightboxClose").onclick = () => lightbox.classList.remove("open");
+    lightbox.onclick = (e) => { if (e.target === lightbox) lightbox.classList.remove("open"); };
+
+    // Copy buttons
+    document.querySelectorAll(".copy-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const text = document.getElementById(btn.dataset.copy).textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          btn.textContent = "Copied";
+          setTimeout(() => { btn.textContent = "Copy"; }, 1200);
+        } catch {}
+      });
+    });
+
+    document.getElementById("langToggle").onclick = () => {
+      lang = lang === "zh" ? "en" : "zh";
+      applyI18n();
+    };
+
+    // Interactive Dynamic ROI Sandbox
+    const canvas = document.getElementById("roiCanvas");
+    const ctx = canvas.getContext("2d");
+    const sim = {
+      frame: 0,
+      hits: 0,
+      misses: 0,
+      roi: null,
+      roiSource: "full",
+      tag0: { x: 210, y: 215 },
+      tag1: { x: 560, y: 215 },
+      dragging: false,
+      autoTimer: null
+    };
+
+    function tagSizePx() {
+      const z = Number(document.getElementById("simDepth").value);
+      return Math.round(64 / z);
+    }
+
+    function expandBox(box, factor) {
+      const cx = box.x + box.w / 2;
+      const cy = box.y + box.h / 2;
+      const nw = Math.min(canvas.width, box.w * factor);
+      const nh = Math.min(canvas.height, box.h * factor);
+      const x = Math.max(0, Math.min(canvas.width - nw, cx - nw / 2));
+      const y = Math.max(0, Math.min(canvas.height - nh, cy - nh / 2));
+      return { x, y, w: nw, h: nh };
+    }
+
+    function containsCenter(roi, tag, s) {
+      return tag.x >= roi.x + s * 0.35 && tag.x <= roi.x + roi.w - s * 0.35 &&
+             tag.y >= roi.y + s * 0.35 && tag.y <= roi.y + roi.h - s * 0.35;
+    }
+
+    function stepSimulation() {
+      const dyn = document.getElementById("simDynRoi").checked;
+      const showTag1 = document.getElementById("simSecondTag").checked;
+      const expand = Number(document.getElementById("simExpand").value);
+      const interval = Number(document.getElementById("simInterval").value);
+      const s = tagSizePx();
+
+      let curRoi = null;
+      let source = "full";
+      if (dyn && sim.roi !== null) {
+        if (sim.hits > 0 && sim.hits % interval === 0) {
+          curRoi = null;
+          source = "full_scan";
+        } else {
+          curRoi = sim.roi;
+          source = "dynamic";
+        }
+      }
+
+      const candidates = [{ id: 0, ...sim.tag0 }];
+      if (showTag1) candidates.push({ id: 1, ...sim.tag1 });
+
+      const detected = candidates.filter((t) => !curRoi || containsCenter(curRoi, t, s));
+      if (detected.length > 0 && dyn) {
+        const minX = Math.min(...detected.map((t) => t.x - s / 2));
+        const minY = Math.min(...detected.map((t) => t.y - s / 2));
+        const maxX = Math.max(...detected.map((t) => t.x + s / 2));
+        const maxY = Math.max(...detected.map((t) => t.y + s / 2));
+        sim.roi = expandBox({ x: minX, y: minY, w: maxX - minX, h: maxY - minY }, expand);
+        sim.hits += 1;
+        sim.misses = 0;
+      } else if (dyn) {
+        sim.misses += 1;
+        if (sim.misses >= 3) {
+          sim.roi = null;
+          sim.hits = 0;
+        }
+      } else {
+        sim.roi = null;
+      }
+      sim.roiSource = source;
+      sim.frame += 1;
+      renderSim(curRoi, detected.map((d) => d.id));
+    }
+
+    function renderSim(activeRoi = sim.roi, detectedIds = null) {
+      const s = tagSizePx();
+      const z = Number(document.getElementById("simDepth").value);
+      const expand = Number(document.getElementById("simExpand").value);
+      const interval = Number(document.getElementById("simInterval").value);
+      const showTag1 = document.getElementById("simSecondTag").checked;
+
+      document.getElementById("simExpandVal").textContent = `${expand.toFixed(2)}×`;
+      document.getElementById("simIntervalVal").textContent = lang === "zh" ? `${interval} 帧` : `${interval} frames`;
+      document.getElementById("simDepthVal").textContent = `${z.toFixed(2)} m`;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#14181f";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Subtle grid
+      ctx.strokeStyle = "rgba(148, 163, 184, 0.10)";
+      ctx.lineWidth = 1;
+      for (let gx = 40; gx < canvas.width; gx += 40) {
+        ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, canvas.height); ctx.stroke();
+      }
+      for (let gy = 40; gy < canvas.height; gy += 40) {
+        ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(canvas.width, gy); ctx.stroke();
+      }
+
+      const tags = [{ id: 0, ...sim.tag0, color: "#fbbf24" }];
+      if (showTag1) tags.push({ id: 1, ...sim.tag1, color: "#34d399" });
+
+      if (activeRoi) {
+        ctx.strokeStyle = "#e879f9";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(activeRoi.x, activeRoi.y, activeRoi.w, activeRoi.h);
+        ctx.fillStyle = "rgba(232, 121, 249, 0.08)";
+        ctx.fillRect(activeRoi.x, activeRoi.y, activeRoi.w, activeRoi.h);
+        ctx.fillStyle = "#e879f9";
+        ctx.font = "600 11px ui-monospace, monospace";
+        ctx.fillText(`CURRENT ROI (${Math.round(activeRoi.w)}x${Math.round(activeRoi.h)})`, activeRoi.x + 4, Math.max(14, activeRoi.y - 6));
+      }
+
+      if (sim.roi) {
+        ctx.save();
+        ctx.setLineDash([6, 4]);
+        ctx.strokeStyle = "#38bdf8";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(sim.roi.x, sim.roi.y, sim.roi.w, sim.roi.h);
+        ctx.restore();
+      }
+
+      const detSet = new Set(detectedIds ?? tags.filter((t) => !activeRoi || containsCenter(activeRoi, t, s)).map((t) => t.id));
+      tags.forEach((t) => {
+        const ok = detSet.has(t.id);
+        const x = t.x - s / 2;
+        const y = t.y - s / 2;
+        ctx.fillStyle = "#0b0f14";
+        ctx.fillRect(x, y, s, s);
+        ctx.fillStyle = "#f8fafc";
+        const cell = s / 6;
+        for (let r = 1; r <= 4; r++) {
+          for (let c = 1; c <= 4; c++) {
+            if (((r + c + t.id) % 2) === 0 || (r === 2 && c === 3)) {
+              ctx.fillRect(x + c * cell, y + r * cell, cell * 0.9, cell * 0.9);
+            }
+          }
+        }
+        ctx.strokeStyle = ok ? t.color : "#ef4444";
+        ctx.lineWidth = 2.5;
+        ctx.strokeRect(x, y, s, s);
+        ctx.fillStyle = ok ? t.color : "#ef4444";
+        ctx.font = "600 12px ui-monospace, monospace";
+        ctx.fillText(ok ? `#${t.id} Z=${z.toFixed(2)}m` : `#${t.id} MISSED`, x, Math.max(14, y - 6));
+      });
+
+      const areaPct = activeRoi ? ((activeRoi.w * activeRoi.h) / (canvas.width * canvas.height) * 100).toFixed(1) : "100.0";
+      document.getElementById("simLog").innerHTML =
+        `frame=${sim.frame} | roi_source=<strong>${sim.roiSource}</strong> | scan_area=${areaPct}%<br>` +
+        `detected=[${[...detSet].join(", ")}] | consecutive_hits=${sim.hits} | tag_px=${s}px`;
+    }
+
+    canvas.addEventListener("pointerdown", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const px = (e.clientX - rect.left) * (canvas.width / rect.width);
+      const py = (e.clientY - rect.top) * (canvas.height / rect.height);
+      if (Math.hypot(px - sim.tag0.x, py - sim.tag0.y) < tagSizePx()) {
+        sim.dragging = true;
+      }
+    });
+    window.addEventListener("pointermove", (e) => {
+      if (!sim.dragging) return;
+      const rect = canvas.getBoundingClientRect();
+      sim.tag0.x = Math.max(40, Math.min(canvas.width - 40, (e.clientX - rect.left) * (canvas.width / rect.width)));
+      sim.tag0.y = Math.max(40, Math.min(canvas.height - 40, (e.clientY - rect.top) * (canvas.height / rect.height)));
+      renderSim();
+    });
+    window.addEventListener("pointerup", () => { sim.dragging = false; });
+
+    document.getElementById("simStepBtn").onclick = stepSimulation;
+    document.getElementById("simResetBtn").onclick = () => {
+      sim.frame = 0; sim.hits = 0; sim.misses = 0; sim.roi = null; sim.roiSource = "full";
+      renderSim();
+    };
+    document.getElementById("simAutoBtn").onclick = (e) => {
+      if (sim.autoTimer) {
+        clearInterval(sim.autoTimer);
+        sim.autoTimer = null;
+        e.target.textContent = I18N[lang].sim_auto;
+      } else {
+        stepSimulation();
+        sim.autoTimer = setInterval(stepSimulation, 850);
+        e.target.textContent = lang === "zh" ? "暂停播放" : "Pause";
+      }
+    };
+    ["simDynRoi", "simSecondTag", "simExpand", "simInterval", "simDepth"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", () => renderSim());
+    });
+
+    async function init() {
+      try {
+        const resp = await fetch("./assets/showcase_data.json");
+        if (resp.ok) data = await resp.json();
+      } catch {}
+      renderKPIs();
+      renderTable();
+      applyI18n();
+    }
+    init();
+  </script>
+</body>
+</html>

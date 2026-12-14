@@ -11,6 +11,7 @@ import re
 import cv2
 
 from release import draw_result
+from vision.drawing import COLORS, draw_badge
 
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".bmp")
@@ -108,16 +109,25 @@ def draw_roi_overlay(image, result):
     out = draw_result(image, result, copy=True)
     current = result.metadata.get("roi")
     next_roi = result.metadata.get("dynamic_roi", {}).get("next_roi")
-    for label, roi, color in (
-        ("current_roi", current, (255, 0, 255)),
-        ("next_roi", next_roi, (255, 180, 0)),
-    ):
+    specs = (
+        ("CURRENT ROI", current, (220, 80, 240), True),
+        ("NEXT ROI", next_roi, (250, 175, 45), False),
+    )
+    for label, roi, color, place_top in specs:
         if roi is None:
             continue
         x, y, w, h = [int(v) for v in roi]
         cv2.rectangle(out, (x, y), (x + w, y + h), color, 2, cv2.LINE_AA)
-        cv2.putText(out, label, (x, max(18, y - 8)), cv2.FONT_HERSHEY_SIMPLEX,
-                    0.55, color, 2, cv2.LINE_AA)
+        badge_y = max(4, y - 28) if place_top else min(out.shape[0] - 28, y + h + 4)
+        draw_badge(
+            out, f"{label} {w}x{h}", (x, badge_y),
+            bg_color=COLORS["panel_bg"],
+            text_color=color,
+            border_color=color,
+            scale=0.48,
+            pad_x=6,
+            pad_y=4,
+        )
     return out
 
 

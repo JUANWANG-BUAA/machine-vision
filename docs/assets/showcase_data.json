@@ -1,0 +1,233 @@
+{
+  "distance_summary": {
+    "count": 18,
+    "mean_abs_error_mm": 5.79,
+    "rmse_mm": 6.42,
+    "max_abs_error_mm": 10.53
+  },
+  "distance_samples": [
+    {
+      "file": "d030_001.jpg",
+      "true_m": 0.3,
+      "distance_m": 0.2989,
+      "depth_m": 0.2986,
+      "error_mm": -1.1,
+      "abs_error_mm": 1.1,
+      "reprojection_error_px": 3.178
+    },
+    {
+      "file": "d030_002.jpg",
+      "true_m": 0.3,
+      "distance_m": 0.3075,
+      "depth_m": 0.3073,
+      "error_mm": 7.54,
+      "abs_error_mm": 7.54,
+      "reprojection_error_px": 0.972
+    },
+    {
+      "file": "d030_003.jpg",
+      "true_m": 0.3,
+      "distance_m": 0.3021,
+      "depth_m": 0.298,
+      "error_mm": 2.15,
+      "abs_error_mm": 2.15,
+      "reprojection_error_px": 0.534
+    },
+    {
+      "file": "d050_001.jpg",
+      "true_m": 0.5,
+      "distance_m": 0.4963,
+      "depth_m": 0.4962,
+      "error_mm": -3.75,
+      "abs_error_mm": 3.75,
+      "reprojection_error_px": 0.911
+    },
+    {
+      "file": "d050_002.jpg",
+      "true_m": 0.5,
+      "distance_m": 0.4914,
+      "depth_m": 0.4914,
+      "error_mm": -8.6,
+      "abs_error_mm": 8.6,
+      "reprojection_error_px": 0.366
+    },
+    {
+      "file": "d050_003.jpg",
+      "true_m": 0.5,
+      "distance_m": 0.4984,
+      "depth_m": 0.4976,
+      "error_mm": -1.58,
+      "abs_error_mm": 1.58,
+      "reprojection_error_px": 0.493
+    },
+    {
+      "file": "d070_001.jpg",
+      "true_m": 0.7,
+      "distance_m": 0.6943,
+      "depth_m": 0.6941,
+      "error_mm": -5.71,
+      "abs_error_mm": 5.71,
+      "reprojection_error_px": 0.696
+    },
+    {
+      "file": "d070_002.jpg",
+      "true_m": 0.7,
+      "distance_m": 0.6895,
+      "depth_m": 0.689,
+      "error_mm": -10.53,
+      "abs_error_mm": 10.53,
+      "reprojection_error_px": 0.362
+    },
+    {
+      "file": "d070_003.jpg",
+      "true_m": 0.7,
+      "distance_m": 0.6963,
+      "depth_m": 0.6906,
+      "error_mm": -3.65,
+      "abs_error_mm": 3.65,
+      "reprojection_error_px": 0.07
+    },
+    {
+      "file": "d100_001.jpg",
+      "true_m": 1.0,
+      "distance_m": 0.9922,
+      "depth_m": 0.9918,
+      "error_mm": -7.85,
+      "abs_error_mm": 7.85,
+      "reprojection_error_px": 0.208
+    },
+    {
+      "file": "d100_002.jpg",
+      "true_m": 1.0,
+      "distance_m": 0.9973,
+      "depth_m": 0.9972,
+      "error_mm": -2.68,
+      "abs_error_mm": 2.68,
+      "reprojection_error_px": 0.178
+    },
+    {
+      "file": "d100_003.jpg",
+      "true_m": 1.0,
+      "distance_m": 0.994,
+      "depth_m": 0.9935,
+      "error_mm": -5.97,
+      "abs_error_mm": 5.97,
+      "reprojection_error_px": 0.086
+    },
+    {
+      "file": "d120_001.jpg",
+      "true_m": 1.2,
+      "distance_m": 1.1895,
+      "depth_m": 1.1892,
+      "error_mm": -10.5,
+      "abs_error_mm": 10.5,
+      "reprojection_error_px": 0.225
+    },
+    {
+      "file": "d120_002.jpg",
+      "true_m": 1.2,
+      "distance_m": 1.1931,
+      "depth_m": 1.1926,
+      "error_mm": -6.85,
+      "abs_error_mm": 6.85,
+      "reprojection_error_px": 0.134
+    },
+    {
+      "file": "d120_003.jpg",
+      "true_m": 1.2,
+      "distance_m": 1.1941,
+      "depth_m": 1.1899,
+      "error_mm": -5.93,
+      "abs_error_mm": 5.93,
+      "reprojection_error_px": 0.012
+    },
+    {
+      "file": "d150_001.jpg",
+      "true_m": 1.5,
+      "distance_m": 1.4917,
+      "depth_m": 1.491,
+      "error_mm": -8.31,
+      "abs_error_mm": 8.31,
+      "reprojection_error_px": 0.074
+    },
+    {
+      "file": "d150_002.jpg",
+      "true_m": 1.5,
+      "distance_m": 1.4948,
+      "depth_m": 1.4943,
+      "error_mm": -5.19,
+      "abs_error_mm": 5.19,
+      "reprojection_error_px": 0.047
+    },
+    {
+      "file": "d150_003.jpg",
+      "true_m": 1.5,
+      "distance_m": 1.4937,
+      "depth_m": 1.4937,
+      "error_mm": -6.26,
+      "abs_error_mm": 6.26,
+      "reprojection_error_px": 0.098
+    }
+  ],
+  "benchmark": {
+    "resolution": "1920x1080",
+    "frame_count": 18,
+    "rounds": 6,
+    "full_frame_ms": 7.219,
+    "full_frame_fps": 138.5,
+    "dynamic_roi_ms": 3.515,
+    "dynamic_roi_fps": 284.5,
+    "speedup": 2.05
+  },
+  "roi_sequence": [
+    {
+      "frame": 0,
+      "visible_tags": [
+        0
+      ],
+      "detected_tags": [
+        0
+      ],
+      "roi_source": "full",
+      "note": "initial full-frame discovery"
+    },
+    {
+      "frame": 1,
+      "visible_tags": [
+        0,
+        1
+      ],
+      "detected_tags": [
+        0
+      ],
+      "roi_source": "dynamic",
+      "note": "dynamic crop misses newly entered tag #1"
+    },
+    {
+      "frame": 2,
+      "visible_tags": [
+        0,
+        1
+      ],
+      "detected_tags": [
+        0,
+        1
+      ],
+      "roi_source": "full_scan",
+      "note": "periodic full scan restores multi-tag union"
+    },
+    {
+      "frame": 3,
+      "visible_tags": [
+        0,
+        1
+      ],
+      "detected_tags": [
+        0,
+        1
+      ],
+      "roi_source": "dynamic",
+      "note": "tracking both tags inside union ROI"
+    }
+  ]
+}
